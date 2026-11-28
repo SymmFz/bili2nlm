@@ -1,0 +1,13 @@
+{
+  "name": "bili2nlm",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Firefox MV3 extension to import Bilibili subtitles and AI summaries into Google NotebookLM",
+  "license": "MIT",
+  "scripts": {
+    "check": "node --input-type=module -e \"import { readFileSync } from 'node:fs'; for (const f of ['bili2nlm/manifest.json', 'bili2nlm/rules.json', 'package.json']) JSON.parse(readFileSync(f, 'utf8'));\" && node --check bili2nlm/background.js && node --check bili2nlm/content.js && node --check bili2nlm/popup/popup.js && node --check bili2nlm/utils/bilibili.js && node --check bili2nlm/utils/formatter.js && node --check bili2nlm/utils/md5.js && node --check bili2nlm/utils/notebooklm.js && node --check bili2nlm/utils/rpc-config.js && node --check bili2nlm/utils/storage.js && node --check bili2nlm/utils/wbi.js",
+    "lint": "npx --yes web-ext lint --source-dir=./bili2nlm",
+    "build": "npx --yes web-ext build --source-dir=./bili2nlm --artifacts-dir=./dist --overwrite-dest"
+  }
+}
