@@ -1,8 +1,11 @@
 /**
- * B 站视频元数据解析与字幕提取模块
- * - /x/web-interface/view 获取视频信息与分 P cid
- * - /x/player/wbi/v2 (WBI 签名 + 登录态) 获取字幕轨
- * - 拉取 subtitle_url 对应的 JSON 字幕正文
+ * B 站视频元数据解析、字幕提取、官方 AI 总结与纯音频流提取模块
+ *
+ * 参考资料：
+ * - bilibili-API-collect 社区 fork（pskdje / melon-444 / YuHuanTin）：
+ *   /x/web-interface/view、/x/player/wbi/v2、/x/web-interface/view/conclusion/get、/x/player/wbi/playurl
+ * - HSSkyBoy/BBZQ (BiliAiSummaryClient.kt)：官方 AI 总结响应解析与分段大纲结构
+ * - IndieKKY/bilibili-subtitle：多 P cid 匹配与字幕轨提取流程
  */
 
 import { clearWbiCache, getWbiKeys, signWbiParams } from './wbi.js';
@@ -10,6 +13,10 @@ import { clearWbiCache, getWbiKeys, signWbiParams } from './wbi.js';
 const VIEW_API_URL = 'https://api.bilibili.com/x/web-interface/view';
 const PLAYER_WBI_V2_URL = 'https://api.bilibili.com/x/player/wbi/v2';
 const SUBTITLE_VIEW_FALLBACK_URL = 'https://api.bilibili.com/x/v2/subtitle/web/view';
+const AI_CONCLUSION_URL = 'https://api.bilibili.com/x/web-interface/view/conclusion/get';
+const PLAYURL_WBI_URL = 'https://api.bilibili.com/x/player/wbi/playurl';
+
+const DEFAULT_MAX_AUDIO_BYTES = 180 * 1024 * 1024;
 
 const SUBTITLE_LANG_PRIORITY = [
   'zh-CN',
@@ -94,6 +101,34 @@ export function pickPreferredSubtitle(subtitles) {
   return [...usable].sort((a, b) => scoreTrack(a) - scoreTrack(b))[0];
 }
 
+async function fetchWithWbiRetry(baseUrl, params, fetchFn) {
+  let keys = await getWbiKeys({ fetchFn });
+  let retried = false;
+
+  while (true) {
+    const query = signWbiParams(params, keys.imgKey, keys.subKey);
+    const resp = await fetchFn(`${baseUrl}?${query}`, {
+      method: 'GET',
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+    });
+
+    if (!resp.ok) {
+      throw new Error(`请求 B 站接口失败（HTTP ${resp.status}）`);
+    }
+
+    const json = await resp.json();
+    if ((json?.code === -403 || json?.code === -412) && !retried) {
+      retried = true;
+      clearWbiCache();
+      keys = await getWbiKeys({ forceRefresh: true, fetchFn });
+      continue;
+    }
+
+    return { json, keys };
+  }
+}
+
 /**
  * 请求视频详情与分 P 信息
  * @param {string} urlStr
@@ -149,6 +184,7 @@ export async function fetchVideoMetadata(urlStr, { fetchFn = fetch } = {}) {
     aid: data.aid,
     title: data.title || canonicalBvid,
     ownerName: data.owner?.name || '未知 UP 主',
+    upMid: Number(data.owner?.mid || 0),
     desc: data.desc || '',
     duration: Number(data.duration || currentPage.duration || 0),
     pubdate: Number(data.pubdate || 0),
@@ -171,51 +207,32 @@ export async function fetchSubtitleTracks(video, { fetchFn = fetch } = {}) {
     throw new Error('未能解析当前视频分 P 的 cid');
   }
 
-  let keys = await getWbiKeys({ fetchFn });
-  let retried = false;
+  const { json, keys } = await fetchWithWbiRetry(
+    PLAYER_WBI_V2_URL,
+    { bvid: video.bvid, cid },
+    fetchFn
+  );
 
-  while (true) {
-    const query = signWbiParams({ bvid: video.bvid, cid }, keys.imgKey, keys.subKey);
-    const resp = await fetchFn(`${PLAYER_WBI_V2_URL}?${query}`, {
-      method: 'GET',
-      credentials: 'include',
-      headers: { Accept: 'application/json' },
-    });
-
-    if (!resp.ok) {
-      throw new Error(`获取 B 站播放器字幕列表失败（HTTP ${resp.status}）`);
-    }
-
-    const json = await resp.json();
-    if ((json?.code === -403 || json?.code === -412) && !retried) {
-      retried = true;
-      clearWbiCache();
-      keys = await getWbiKeys({ forceRefresh: true, fetchFn });
-      continue;
-    }
-
-    if (json?.code !== 0) {
-      throw new Error(json?.message || `B 站字幕接口返回错误（code: ${json?.code}）`);
-    }
-
-    const subtitleBlock = json?.data?.subtitle || {};
-    let subtitles = Array.isArray(subtitleBlock.subtitles) ? subtitleBlock.subtitles : [];
-    const needLogin = Boolean(json?.data?.need_login_subtitle) || !keys.isLogin;
-
-    // 兜底：部分视频 AI 字幕仅通过新版 /x/v2/subtitle/web/view 返回
-    if (subtitles.length === 0 && video.aid) {
-      const fallbackSubtitles = await fetchSubtitleViewFallback(video.aid, cid, fetchFn);
-      if (fallbackSubtitles.length > 0) {
-        subtitles = fallbackSubtitles;
-      }
-    }
-
-    return {
-      subtitles,
-      needLogin,
-      isLogin: keys.isLogin,
-    };
+  if (json?.code !== 0) {
+    throw new Error(json?.message || `B 站字幕接口返回错误（code: ${json?.code}）`);
   }
+
+  const subtitleBlock = json?.data?.subtitle || {};
+  let subtitles = Array.isArray(subtitleBlock.subtitles) ? subtitleBlock.subtitles : [];
+  const needLogin = Boolean(json?.data?.need_login_subtitle) || !keys.isLogin;
+
+  if (subtitles.length === 0 && video.aid) {
+    const fallbackSubtitles = await fetchSubtitleViewFallback(video.aid, cid, fetchFn);
+    if (fallbackSubtitles.length > 0) {
+      subtitles = fallbackSubtitles;
+    }
+  }
+
+  return {
+    subtitles,
+    needLogin,
+    isLogin: keys.isLogin,
+  };
 }
 
 async function fetchSubtitleViewFallback(aid, cid, fetchFn) {
@@ -280,47 +297,300 @@ export async function fetchSubtitleBody(subtitleUrl, { fetchFn = fetch } = {}) {
 }
 
 /**
- * 完整执行 B 站视频信息与首选字幕提取
- * @param {string} urlStr
+ * 获取 B 站官方 AI 总结（/x/web-interface/view/conclusion/get）
+ * 同步解析模型返回的 summary、outline 及内嵌 AI 识别字幕 subtitle[]。
+ * 不可用时静默返回 available: false，不阻断主流程。
+ * @param {Awaited<ReturnType<typeof fetchVideoMetadata>>} video
  * @param {{ fetchFn?: typeof fetch }} [options]
  */
-export async function extractVideoSubtitle(urlStr, { fetchFn = fetch } = {}) {
-  const video = await fetchVideoMetadata(urlStr, { fetchFn });
-  const { subtitles, needLogin, isLogin } = await fetchSubtitleTracks(video, { fetchFn });
-  const track = pickPreferredSubtitle(subtitles);
+export async function fetchAiSummary(video, { fetchFn = fetch } = {}) {
+  const emptyResult = (reason) => ({
+    available: false,
+    reason,
+    summary: '',
+    sections: [],
+    conclusionSubtitles: [],
+  });
 
-  if (!track) {
-    return {
-      video,
-      hasSubtitle: false,
-      needLogin,
-      isLogin,
-      track: null,
-      allTracks: subtitles,
-      body: [],
-    };
+  const cid = video?.currentPage?.cid;
+  const upMid = video?.upMid;
+  if (!video?.bvid || !cid || !upMid) {
+    return emptyResult('缺少 bvid / cid / up_mid 参数');
   }
 
-  const body = await fetchSubtitleBody(track.subtitle_url, { fetchFn });
-  if (body.length === 0) {
+  try {
+    const { json } = await fetchWithWbiRetry(
+      AI_CONCLUSION_URL,
+      { bvid: video.bvid, cid, up_mid: upMid },
+      fetchFn
+    );
+
+    if (json?.code !== 0) {
+      return emptyResult(json?.message || `AI 总结接口返回 (${json?.code})`);
+    }
+
+    const data = json?.data;
+    if (!data) {
+      return emptyResult('接口未返回 AI 总结数据');
+    }
+
+    if (data.code !== 0) {
+      const reason =
+        data.code === 1
+          ? '该视频暂未生成 AI 总结（或未识别到语音）'
+          : data.code === -1
+            ? '该视频不支持 AI 总结'
+            : `暂无 AI 总结 (code=${data.code})`;
+      return emptyResult(reason);
+    }
+
+    const modelResult = data.model_result;
+    if (!modelResult) {
+      return emptyResult('该视频暂无 AI 总结内容');
+    }
+
+    const summary = typeof modelResult.summary === 'string' ? modelResult.summary.trim() : '';
+    const rawOutline = Array.isArray(modelResult.outline) ? modelResult.outline : [];
+    const sections = [];
+
+    for (const item of rawOutline) {
+      const title = typeof item?.title === 'string' ? item.title.trim() : '';
+      const timestampSec = Number(item?.timestamp || 0);
+      const rawParts = Array.isArray(item?.part_outline) ? item.part_outline : [];
+      const parts = [];
+      for (const part of rawParts) {
+        const content = typeof part?.content === 'string' ? part.content.trim() : '';
+        if (content) {
+          parts.push({
+            timestampSec: Number(part?.timestamp || 0),
+            content,
+          });
+        }
+      }
+      if (title || parts.length > 0) {
+        sections.push({ title, timestampSec, parts });
+      }
+    }
+
+    // 同步提取官方 AI 摘要接口自带的逐句识别字幕（部分无 CC/AI 字幕轨的视频此处仍有数据）
+    const conclusionSubtitles = [];
+    const rawSub = Array.isArray(modelResult.subtitle) ? modelResult.subtitle : [];
+    for (const block of rawSub) {
+      const partList = Array.isArray(block?.part_subtitle) ? block.part_subtitle : [];
+      for (const seg of partList) {
+        const text = typeof seg?.content === 'string' ? seg.content.trim() : '';
+        if (text) {
+          conclusionSubtitles.push({
+            from: Number(seg?.start_timestamp || 0),
+            to: Number(seg?.end_timestamp || 0),
+            content: text,
+          });
+        }
+      }
+    }
+
+    const available = Boolean(summary || sections.length > 0);
+    return {
+      available,
+      reason: available ? '' : '该视频暂无可用的 AI 总结内容',
+      summary,
+      sections,
+      conclusionSubtitles,
+    };
+  } catch (err) {
+    return emptyResult(`获取 AI 总结异常：${err?.message || String(err)}`);
+  }
+}
+
+/**
+ * 完整执行 B 站视频信息、首选字幕与官方 AI 总结提取
+ * 字幕优先使用 /x/player/wbi/v2；若为空，则自动回退至 conclusion/get 内嵌字幕。
+ * @param {string} urlStr
+ * @param {{ includeAiSummary?: boolean, fetchFn?: typeof fetch }} [options]
+ */
+export async function extractVideoSubtitle(
+  urlStr,
+  { includeAiSummary = true, fetchFn = fetch } = {}
+) {
+  const video = await fetchVideoMetadata(urlStr, { fetchFn });
+
+  const tracksPromise = fetchSubtitleTracks(video, { fetchFn });
+  const aiSummaryPromise = includeAiSummary
+    ? fetchAiSummary(video, { fetchFn })
+    : Promise.resolve(null);
+
+  const [{ subtitles, needLogin, isLogin }, initialAiSummary] = await Promise.all([
+    tracksPromise,
+    aiSummaryPromise,
+  ]);
+
+  let aiSummary = initialAiSummary;
+  const track = pickPreferredSubtitle(subtitles);
+
+  if (track) {
+    const body = await fetchSubtitleBody(track.subtitle_url, { fetchFn });
+    if (body.length > 0) {
+      return {
+        video,
+        hasSubtitle: true,
+        subtitleSource: 'player',
+        needLogin,
+        isLogin,
+        track,
+        allTracks: subtitles,
+        body,
+        aiSummary: includeAiSummary ? aiSummary : null,
+      };
+    }
+  }
+
+  // 第一层兜底：若播放器无字幕轨，但关闭 AI 总结时仍尝试静默探查 conclusion/get 的内置 AI 字幕
+  if (!aiSummary) {
+    aiSummary = await fetchAiSummary(video, { fetchFn });
+  }
+
+  if (aiSummary?.conclusionSubtitles?.length > 0) {
     return {
       video,
-      hasSubtitle: false,
+      hasSubtitle: true,
+      subtitleSource: 'conclusion',
       needLogin,
       isLogin,
-      track,
+      track: { lan: 'ai-zh', lan_doc: 'B站 AI 识别字幕（来自官方摘要）' },
       allTracks: subtitles,
-      body: [],
+      body: aiSummary.conclusionSubtitles,
+      aiSummary: includeAiSummary ? aiSummary : null,
     };
   }
 
   return {
     video,
-    hasSubtitle: true,
+    hasSubtitle: false,
+    subtitleSource: 'none',
     needLogin,
     isLogin,
-    track,
+    track: null,
     allTracks: subtitles,
-    body,
+    body: [],
+    aiSummary: includeAiSummary ? aiSummary : null,
   };
+}
+
+/**
+ * 获取当前分 P 最低码率 DASH 纯音频流（用于无字幕视频直传 NotebookLM 转写）
+ * @param {Awaited<ReturnType<typeof fetchVideoMetadata>>} video
+ * @param {{ fetchFn?: typeof fetch }} [options]
+ */
+export async function fetchLowestAudioStream(video, { fetchFn = fetch } = {}) {
+  const cid = video?.currentPage?.cid;
+  if (!video?.bvid || !cid) {
+    throw new Error('缺少视频 bvid 或分 P cid，无法获取音频流');
+  }
+
+  const { json } = await fetchWithWbiRetry(
+    PLAYURL_WBI_URL,
+    { bvid: video.bvid, cid, fnval: 16, qn: 64, fourk: 0 },
+    fetchFn
+  );
+
+  if (json?.code !== 0) {
+    throw new Error(json?.message || `获取 B 站音频流失败（code: ${json?.code}）`);
+  }
+
+  const dashAudios = Array.isArray(json?.data?.dash?.audio) ? json.data.dash.audio : [];
+  if (dashAudios.length === 0) {
+    throw new Error('该视频未返回 DASH 纯音频流（可能为旧版 FLV 视频或受限内容）');
+  }
+
+  // 优先筛选 audio/mp4，按带宽从低到高排序以最小化体积与耗时
+  const sorted = [...dashAudios].sort((a, b) => {
+    const aMp4 = String(a?.mimeType || a?.mime_type || '').includes('mp4') ? 0 : 1;
+    const bMp4 = String(b?.mimeType || b?.mime_type || '').includes('mp4') ? 0 : 1;
+    if (aMp4 !== bMp4) return aMp4 - bMp4;
+    return Number(a?.bandwidth || 0) - Number(b?.bandwidth || 0);
+  });
+
+  const chosen = sorted[0];
+  const primaryUrl = chosen.baseUrl || chosen.base_url;
+  if (!primaryUrl) {
+    throw new Error('DASH 音频流缺少有效下载链接');
+  }
+
+  const backupUrls = Array.isArray(chosen.backupUrl || chosen.backup_url)
+    ? chosen.backupUrl || chosen.backup_url
+    : [];
+  const bandwidth = Number(chosen.bandwidth || 65000);
+  const durationSec = Math.max(1, Number(video.currentPage?.duration || video.duration || 60));
+
+  return {
+    id: chosen.id,
+    url: primaryUrl,
+    backupUrls,
+    mimeType: chosen.mimeType || chosen.mime_type || 'audio/mp4',
+    bandwidth,
+    estimatedBytes: Math.round((bandwidth / 8) * durationSec),
+  };
+}
+
+/**
+ * 下载 B 站纯音频流字节数据（依次尝试主链接与备用 CDN）
+ * @param {Awaited<ReturnType<typeof fetchLowestAudioStream>>} audioStream
+ * @param {{ fetchFn?: typeof fetch, maxBytes?: number }} [options]
+ */
+export async function downloadAudioBuffer(
+  audioStream,
+  { fetchFn = fetch, maxBytes = DEFAULT_MAX_AUDIO_BYTES } = {}
+) {
+  const candidates = [audioStream?.url, ...(audioStream?.backupUrls || [])].filter(Boolean);
+  if (candidates.length === 0) {
+    throw new Error('没有可用的音频流下载地址');
+  }
+
+  let lastError = null;
+  for (const url of candidates) {
+    try {
+      const resp = await fetchFn(url, {
+        method: 'GET',
+        credentials: 'omit',
+      });
+
+      if (!resp.ok) {
+        lastError = new Error(`音频流下载失败（HTTP ${resp.status}）`);
+        continue;
+      }
+
+      const contentLen = Number.parseInt(resp.headers.get('content-length') || '0', 10);
+      if (contentLen > maxBytes) {
+        throw new Error(
+          `音频体积过大（${Math.round(contentLen / 1024 / 1024)} MB，超过 ${Math.round(
+            maxBytes / 1024 / 1024
+          )} MB 限制）`
+        );
+      }
+
+      const buffer = await resp.arrayBuffer();
+      if (!buffer || buffer.byteLength === 0) {
+        lastError = new Error('下载到的音频文件为空');
+        continue;
+      }
+      if (buffer.byteLength > maxBytes) {
+        throw new Error(
+          `音频体积过大（${Math.round(buffer.byteLength / 1024 / 1024)} MB，超过上限）`
+        );
+      }
+
+      return {
+        buffer,
+        byteLength: buffer.byteLength,
+        mimeType: audioStream.mimeType || 'audio/mp4',
+      };
+    } catch (err) {
+      lastError = err;
+      if (String(err?.message || '').includes('音频体积过大')) {
+        throw err;
+      }
+    }
+  }
+
+  throw lastError || new Error('下载 B 站音频流失败');
 }
