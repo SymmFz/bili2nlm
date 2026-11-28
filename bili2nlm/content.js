@@ -21,6 +21,8 @@
     searchFilter: '',
     mode: 'existing', // 'existing' | 'new'
     includeTimestamps: true,
+    includeAiSummary: true,
+    lastUsedAiSummary: false,
     accountIndex: 0,
     accountEmail: null,
     notebookHomeUrl: 'https://notebook.google.com/',
@@ -689,7 +691,10 @@
     newSection.appendChild(newLabel);
     newSection.appendChild(newTitleInput);
 
-    // Format row
+    // Format options group
+    const optionsGroup = document.createElement('div');
+    optionsGroup.className = 'options-group';
+
     const optionsRow = document.createElement('div');
     optionsRow.className = 'options-row';
 
@@ -710,6 +715,29 @@
     optionsRow.appendChild(tsLabel);
     optionsRow.appendChild(formatHint);
 
+    const aiRow = document.createElement('div');
+    aiRow.className = 'options-row';
+
+    const aiLabel = document.createElement('label');
+    aiLabel.className = 'checkbox-label';
+    const aiCheckbox = document.createElement('input');
+    aiCheckbox.type = 'checkbox';
+    aiCheckbox.checked = true;
+    const aiSpan = document.createElement('span');
+    aiSpan.textContent = '附带 B 站官方 AI 总结';
+    aiLabel.appendChild(aiCheckbox);
+    aiLabel.appendChild(aiSpan);
+
+    const aiHint = document.createElement('span');
+    aiHint.className = 'hint-text';
+    aiHint.textContent = '摘要 + 分段大纲';
+
+    aiRow.appendChild(aiLabel);
+    aiRow.appendChild(aiHint);
+
+    optionsGroup.appendChild(optionsRow);
+    optionsGroup.appendChild(aiRow);
+
     // Primary import button
     const importBtn = document.createElement('button');
     importBtn.type = 'button';
@@ -729,7 +757,7 @@
     panel.appendChild(tabs);
     panel.appendChild(existingSection);
     panel.appendChild(newSection);
-    panel.appendChild(optionsRow);
+    panel.appendChild(optionsGroup);
     panel.appendChild(importBtn);
     panel.appendChild(statusBox);
 
@@ -753,6 +781,7 @@
       newTitleInput,
       tsCheckbox,
       formatHint,
+      aiCheckbox,
       importBtn,
       statusBox,
       statusText,
@@ -865,6 +894,7 @@
     ui.newSection.classList.toggle('hidden', isExisting);
 
     ui.tsCheckbox.checked = state.includeTimestamps;
+    ui.aiCheckbox.checked = state.includeAiSummary;
     ui.formatHint.textContent = state.includeTimestamps
       ? '[MM:SS] / [HH:MM:SS]'
       : '纯段落无时间戳';
@@ -912,13 +942,23 @@
     } else if (state.statusPhase === 'no_subtitle') {
       ui.statusBox.classList.add('warn');
       ui.statusText.textContent = state.needBiliLogin
-        ? '未检测到可用字幕（请先登录 B 站以解锁 AI/CC 字幕，或直接导入视频基础信息）。'
-        : '未检测到可用字幕（该视频无 CC 字幕与 AI 字幕）。';
+        ? '未检测到可用文字字幕（请先登录 B 站解锁字幕，或使用下方免费兜底方案）。'
+        : '未检测到文字字幕（该视频无 CC/AI 字幕，可使用下方免费兜底方案）。';
+
+      const audioBtn = document.createElement('button');
+      audioBtn.type = 'button';
+      audioBtn.className = 'secondary-btn';
+      audioBtn.textContent = '上传视频音频由 NotebookLM 自动转写（免费）';
+      audioBtn.disabled = !canSubmitExisting;
+      audioBtn.addEventListener('click', handleAudioFallbackImport);
+      ui.statusActions.appendChild(audioBtn);
 
       const fallbackBtn = document.createElement('button');
       fallbackBtn.type = 'button';
       fallbackBtn.className = 'secondary-btn';
-      fallbackBtn.textContent = '仅导入视频标题、UP主、简介与分P目录';
+      fallbackBtn.textContent = state.pendingFallback?.aiSummaryAvailable
+        ? '仅导入视频信息与官方 AI 总结'
+        : '仅导入视频标题、UP主、简介与分P目录';
       fallbackBtn.disabled = !canSubmitExisting;
       fallbackBtn.addEventListener('click', handleFallbackImport);
       ui.statusActions.appendChild(fallbackBtn);
@@ -966,6 +1006,7 @@
     const settingsRes = await sendBgMessage({ action: 'GET_SETTINGS' });
     if (settingsRes?.ok) {
       state.includeTimestamps = settingsRes.settings.includeTimestamps;
+      state.includeAiSummary = settingsRes.settings.includeAiSummary !== false;
       state.accountIndex = settingsRes.settings.googleAccountIndex;
       state.mode = settingsRes.settings.defaultTargetMode || 'existing';
       state.notebookHomeUrl = settingsRes.notebookHomeUrl;
@@ -1067,7 +1108,8 @@
     }
 
     state.statusPhase = 'success';
-    state.statusMessage = `导入成功！（来源：${uploadRes.sourceTitle}）`;
+    const aiTag = state.lastUsedAiSummary ? '含官方 AI 总结 · ' : '';
+    state.statusMessage = `导入成功！（${aiTag}来源：${uploadRes.sourceTitle}）`;
     state.resultNotebookUrl = uploadRes.notebookUrl || '';
     renderUI();
   }
@@ -1082,8 +1124,9 @@
     }
 
     state.statusPhase = 'extracting';
-    state.statusMessage = '正在提取 B 站字幕...';
+    state.statusMessage = '正在提取 B 站字幕与 AI 总结...';
     state.pendingFallback = null;
+    state.lastUsedAiSummary = false;
     state.resultNotebookUrl = '';
     renderUI();
 
@@ -1091,6 +1134,7 @@
       action: 'EXTRACT_SUBTITLE',
       url: state.currentUrl,
       includeTimestamps: state.includeTimestamps,
+      includeAiSummary: state.includeAiSummary,
     });
 
     if (!extractRes?.ok) {
@@ -1106,12 +1150,16 @@
       state.defaultSourceTitle = extractRes.sourceTitle;
     }
 
+    state.lastUsedAiSummary = Boolean(extractRes.aiSummaryAvailable);
+
     if (!extractRes.hasSubtitle) {
       state.statusPhase = 'no_subtitle';
       state.needBiliLogin = Boolean(extractRes.needLogin);
       state.pendingFallback = {
         sourceTitle: extractRes.sourceTitle,
         fallbackContent: extractRes.fallbackContent,
+        aiSummaryAvailable: Boolean(extractRes.aiSummaryAvailable),
+        video: extractRes.video,
       };
       renderUI();
       return;
@@ -1126,6 +1174,71 @@
       state.pendingFallback.sourceTitle,
       state.pendingFallback.fallbackContent
     );
+  }
+
+  async function handleAudioFallbackImport() {
+    if (state.mode === 'existing' && !state.selectedNotebookId) {
+      state.statusPhase = 'error';
+      state.errorCode = 'VALIDATION';
+      state.statusMessage = '请先选择一个目标笔记本，或切换至「新建笔记本」。';
+      renderUI();
+      return;
+    }
+
+    state.statusPhase = 'connecting';
+    state.statusMessage = '正在下载 B 站低码率音频并上传至 NotebookLM（请稍候）...';
+    state.resultNotebookUrl = '';
+    renderUI();
+
+    const targetMode = state.mode;
+    const sourceTitle =
+      state.pendingFallback?.sourceTitle ||
+      state.defaultSourceTitle ||
+      getPageTitleFallback();
+    const newNotebookTitle =
+      ui?.newTitleInput?.value?.trim() ||
+      state.newNotebookTitle ||
+      state.videoInfo?.title ||
+      sourceTitle;
+
+    const audioRes = await sendBgMessage({
+      action: 'UPLOAD_AUDIO_FALLBACK',
+      url: state.currentUrl,
+      video: state.pendingFallback?.video || state.videoInfo,
+      mode: targetMode,
+      notebookId: state.selectedNotebookId,
+      newNotebookTitle,
+      sourceTitle,
+    });
+
+    if (!audioRes?.ok) {
+      state.statusPhase = 'error';
+      state.errorCode = audioRes?.errorCode || 'RPC_ERROR';
+      state.statusMessage = audioRes?.errorMessage || '上传音频至 NotebookLM 失败';
+      renderUI();
+      return;
+    }
+
+    if (audioRes.createdNotebook) {
+      state.notebooks = [
+        {
+          id: audioRes.createdNotebook.id,
+          title: audioRes.createdNotebook.title,
+          emoji: '📓',
+          sourceCount: 1,
+        },
+        ...state.notebooks,
+      ];
+      state.selectedNotebookId = audioRes.createdNotebook.id;
+    }
+
+    const sizeMb = audioRes.byteLength
+      ? `${(audioRes.byteLength / 1024 / 1024).toFixed(1)} MB`
+      : '';
+    state.statusPhase = 'success';
+    state.statusMessage = `音频已上传${sizeMb ? `（${sizeMb}）` : ''}！NotebookLM 正在后台自动转写（来源：${audioRes.sourceTitle}）`;
+    state.resultNotebookUrl = audioRes.notebookUrl || '';
+    renderUI();
   }
 
   function bindEvents() {
@@ -1183,6 +1296,11 @@
 
     ui.tsCheckbox.addEventListener('change', (e) => {
       state.includeTimestamps = Boolean(e.target.checked);
+      renderUI();
+    });
+
+    ui.aiCheckbox.addEventListener('change', (e) => {
+      state.includeAiSummary = Boolean(e.target.checked);
       renderUI();
     });
 

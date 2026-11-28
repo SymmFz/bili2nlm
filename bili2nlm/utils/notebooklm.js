@@ -13,9 +13,11 @@ import {
   NOTEBOOKLM_DEFAULT_ORIGIN,
   RPC_IDS,
   TOKEN_KEYS,
+  UPLOAD_PATH,
   buildAddTextSourceParams,
   buildCreateNotebookParams,
   buildListNotebooksParams,
+  buildRegisterFileSourceParams,
 } from './rpc-config.js';
 import {
   buildNotebookDirectUrl,
@@ -548,6 +550,179 @@ export async function addTextSource(
   return {
     notebookId,
     sourceTitle: cleanTitle,
+    origin: tokens.origin,
+    url: buildNotebookDirectUrl(tokens.origin, idx, notebookId),
+  };
+}
+
+/**
+ * 从 ADD_SOURCE_FILE (`o4cbdc`) 响应结构中安全提取已注册的 SOURCE_ID
+ * @param {unknown} result
+ * @param {string} [filename]
+ * @returns {string | null}
+ */
+export function extractRegisteredSourceId(result, filename = '') {
+  if (!result) return null;
+
+  let cur = result;
+  while (Array.isArray(cur) && cur.length === 1) {
+    cur = cur[0];
+  }
+  if (typeof cur === 'string' && cur.trim() && cur !== filename) {
+    return cur.trim();
+  }
+
+  const candidates = [];
+  const walk = (node, depth = 0) => {
+    if (depth > 8 || node === null || node === undefined) return;
+    if (typeof node === 'string') {
+      const s = node.trim();
+      if (s && s !== filename && /^[A-Za-z0-9_-]{8,}$/.test(s)) {
+        candidates.push(s);
+      }
+      return;
+    }
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        walk(item, depth + 1);
+      }
+    }
+  };
+  walk(result);
+
+  const uuidHit = candidates.find((c) =>
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(c)
+  );
+  return uuidHit || candidates[0] || null;
+}
+
+function sanitizeAudioFilename(sourceTitle, mimeType = 'audio/mp4') {
+  const base = String(sourceTitle || 'B站视频音频')
+    .replace(/[\\/:*?"<>|]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
+  const cleanBase = base || 'B站视频音频';
+  const ext = String(mimeType).includes('mpeg') ? '.mp3' : '.m4a';
+  return cleanBase.toLowerCase().endsWith(ext) ? cleanBase : `${cleanBase}${ext}`;
+}
+
+/**
+ * 通过 3 步 Scotty 可断点上传协议将音频字节直接导入 NotebookLM（由 Gemini 自动转写）
+ * 1) RPC `o4cbdc` 注册文件并取得 SOURCE_ID
+ * 2) POST `/upload/_/` (`x-goog-upload-command: start`) 获取 `x-goog-upload-url`
+ * 3) POST `uploadUrl` (`x-goog-upload-command: upload, finalize`) 上传音频字节
+ *
+ * @param {string} notebookId
+ * @param {string} sourceTitle
+ * @param {ArrayBuffer | Uint8Array} audioBuffer
+ * @param {{ mimeType?: string, accountIndex?: number, fetchFn?: typeof fetch }} [options]
+ */
+export async function uploadAudioSource(
+  notebookId,
+  sourceTitle,
+  audioBuffer,
+  { mimeType = 'audio/mp4', accountIndex = 0, fetchFn = fetch } = {}
+) {
+  const idx = normalizeAccountIndex(accountIndex);
+  if (!notebookId) {
+    throw new NotebookLMError('RPC_ERROR', '缺少目标笔记本 ID');
+  }
+  const byteLength = audioBuffer?.byteLength || 0;
+  if (!byteLength) {
+    throw new NotebookLMError('RPC_ERROR', '音频数据为空，无法上传至 NotebookLM');
+  }
+
+  const filename = sanitizeAudioFilename(sourceTitle, mimeType);
+  const { data: regData, tokens } = await callRpc(
+    RPC_IDS.ADD_SOURCE_FILE,
+    buildRegisterFileSourceParams(filename, notebookId),
+    {
+      accountIndex: idx,
+      sourcePath: `/notebook/${notebookId}`,
+      fetchFn,
+    }
+  );
+
+  const sourceId = extractRegisteredSourceId(regData, filename);
+  if (!sourceId) {
+    throw new NotebookLMError(
+      'RPC_ERROR',
+      '预注册音频来源失败：未能从 ADD_SOURCE_FILE 响应中解析出 SOURCE_ID'
+    );
+  }
+
+  const startUrl = `${tokens.origin}${UPLOAD_PATH}?authuser=${idx}`;
+  const startResp = await fetchWithTimeout(
+    fetchFn,
+    startUrl,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        Accept: '*/*',
+        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        'x-goog-authuser': String(idx),
+        'x-goog-upload-command': 'start',
+        'x-goog-upload-header-content-length': String(byteLength),
+        'x-goog-upload-header-content-type': mimeType,
+        'x-goog-upload-protocol': 'resumable',
+      },
+      body: JSON.stringify({
+        PROJECT_ID: notebookId,
+        SOURCE_NAME: filename,
+        SOURCE_ID: sourceId,
+      }),
+    },
+    30000,
+    '初始化 NotebookLM 音频上传会话超时'
+  );
+
+  if (!startResp.ok) {
+    throw new NotebookLMError(
+      'RPC_ERROR',
+      `初始化 NotebookLM 音频上传失败（HTTP ${startResp.status}）`
+    );
+  }
+
+  const uploadUrl = startResp.headers.get('x-goog-upload-url');
+  if (!uploadUrl) {
+    throw new NotebookLMError(
+      'RPC_ERROR',
+      'NotebookLM 上传初始化响应缺少 x-goog-upload-url 头'
+    );
+  }
+
+  const finalizeResp = await fetchWithTimeout(
+    fetchFn,
+    uploadUrl,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        Accept: '*/*',
+        'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8',
+        'x-goog-authuser': String(idx),
+        'x-goog-upload-command': 'upload, finalize',
+        'x-goog-upload-offset': '0',
+      },
+      body: audioBuffer,
+    },
+    120000,
+    '上传音频至 NotebookLM 超时（文件可能较大或网络波动）'
+  );
+
+  if (!finalizeResp.ok) {
+    throw new NotebookLMError(
+      'RPC_ERROR',
+      `上传音频字节到 NotebookLM 失败（HTTP ${finalizeResp.status}）`
+    );
+  }
+
+  return {
+    notebookId,
+    sourceId,
+    sourceTitle: filename,
     origin: tokens.origin,
     url: buildNotebookDirectUrl(tokens.origin, idx, notebookId),
   };

@@ -19,6 +19,9 @@
   "host_permissions": [
     "*://*.bilibili.com/*",
     "*://*.hdslb.com/*",
+    "*://*.bilivideo.com/*",
+    "*://*.bilivideo.cn/*",
+    "*://*.akamaized.net/*",
     "https://notebooklm.google.com/*",
     "https://notebook.google.com/*"
   ],
