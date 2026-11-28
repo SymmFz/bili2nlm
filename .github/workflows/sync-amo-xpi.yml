@@ -1,0 +1,145 @@
+name: Sync AMO Signed XPI
+
+on:
+  schedule:
+    # Run daily at 03:00 UTC (12:00 JST)
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Optional release tag (e.g. v1.1.1). Leave empty to check recent releases.'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  sync-xpi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Sync signed XPI from Mozilla AMO to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+          TARGET_TAG: ${{ inputs.tag }}
+        run: |
+          if [ -z "$AMO_JWT_ISSUER" ] || [ -z "$AMO_JWT_SECRET" ]; then
+            echo "::notice::AMO_JWT_ISSUER / AMO_JWT_SECRET not configured; skipping XPI sync."
+            exit 0
+          fi
+
+          node --input-type=module - <<'EOF'
+          import { createHmac, randomUUID } from 'node:crypto';
+          import { execFileSync } from 'node:child_process';
+          import { readFileSync, writeFileSync } from 'node:fs';
+
+          const issuer = process.env.AMO_JWT_ISSUER;
+          const secret = process.env.AMO_JWT_SECRET;
+          const targetTag = (process.env.TARGET_TAG || '').trim();
+
+          const manifest = JSON.parse(readFileSync('bili2nlm/manifest.json', 'utf8'));
+          const addonId = manifest?.browser_specific_settings?.gecko?.id;
+          if (!addonId) {
+            throw new Error('Missing browser_specific_settings.gecko.id in bili2nlm/manifest.json');
+          }
+
+          function gh(args) {
+            return execFileSync('gh', args, { encoding: 'utf8' });
+          }
+
+          function createAmoJwt() {
+            const now = Math.floor(Date.now() / 1000);
+            const encode = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
+            const header = encode({ alg: 'HS256', typ: 'JWT' });
+            const payload = encode({
+              iss: issuer,
+              jti: randomUUID(),
+              iat: now,
+              exp: now + 60,
+            });
+            const sig = createHmac('sha256', secret)
+              .update(`${header}.${payload}`)
+              .digest('base64url');
+            return `${header}.${payload}.${sig}`;
+          }
+
+          // 1. Find candidate GitHub Releases missing an .xpi asset
+          const candidateTags = targetTag
+            ? [targetTag]
+            : JSON.parse(gh(['release', 'list', '--limit', '10', '--json', 'tagName,isDraft']))
+                .filter((r) => !r.isDraft)
+                .map((r) => r.tagName);
+
+          const missing = [];
+          for (const tag of candidateTags) {
+            const info = JSON.parse(gh(['release', 'view', tag, '--json', 'tagName,assets']));
+            const hasXpi = (info.assets || []).some((a) => a.name.endsWith('.xpi'));
+            if (!hasXpi) {
+              missing.push(info.tagName);
+            }
+          }
+
+          if (missing.length === 0) {
+            console.log('All checked releases already have an .xpi asset.');
+            process.exit(0);
+          }
+          console.log('Releases missing .xpi:', missing.join(', '));
+
+          // 2. Query AMO API v5 for all listed add-on versions (including unreviewed)
+          const amoUrl = `https://addons.mozilla.org/api/v5/addons/addon/${encodeURIComponent(addonId)}/versions/?filter=all_without_unlisted&page_size=25`;
+          const amoRes = await fetch(amoUrl, {
+            headers: { Authorization: `JWT ${createAmoJwt()}` },
+          });
+          if (!amoRes.ok) {
+            const text = await amoRes.text();
+            throw new Error(`AMO API error (${amoRes.status}): ${text}`);
+          }
+          const amoData = await amoRes.json();
+          const versions = amoData.results || [];
+          console.log(`Found ${versions.length} listed version(s) on AMO for ${addonId}.`);
+
+          // 3. Download signed XPI for approved versions and upload to GitHub Release
+          for (const tag of missing) {
+            const ver = tag.replace(/^v/, '');
+            const match = versions.find(
+              (v) => v.version === ver && (!v.channel || v.channel === 'listed')
+            );
+            if (!match) {
+              console.log(`[${tag}] Version ${ver} not found on AMO.`);
+              continue;
+            }
+            const file = match.file;
+            if (!file || file.status !== 'public' || !file.url) {
+              console.log(`[${tag}] AMO file status is "${file?.status || 'unknown'}"; still waiting for Mozilla review approval.`);
+              continue;
+            }
+
+            console.log(`[${tag}] Approved on AMO. Downloading signed XPI from ${file.url}`);
+            let dlRes = await fetch(file.url);
+            if (dlRes.status === 401 || dlRes.status === 403) {
+              dlRes = await fetch(file.url, {
+                headers: { Authorization: `JWT ${createAmoJwt()}` },
+              });
+            }
+            if (!dlRes.ok) {
+              throw new Error(`[${tag}] Failed to download XPI (${dlRes.status})`);
+            }
+
+            const buf = Buffer.from(await dlRes.arrayBuffer());
+            if (buf.length < 4 || buf[0] !== 0x50 || buf[1] !== 0x4b) {
+              throw new Error(`[${tag}] Downloaded file is not a valid XPI/ZIP archive.`);
+            }
+
+            const outPath = `/tmp/bili2nlm-${ver}-signed.xpi`;
+            writeFileSync(outPath, buf);
+            gh(['release', 'upload', tag, outPath, '--clobber']);
+            console.log(`[${tag}] Uploaded ${outPath} to GitHub Release.`);
+          }
+          EOF
