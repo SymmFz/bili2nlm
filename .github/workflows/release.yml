@@ -63,11 +63,20 @@ jobs:
             exit 0
           fi
 
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            fs.writeFileSync("/tmp/amo-metadata.json", JSON.stringify({
+              version: { license: pkg.license || "MIT" }
+            }));
+          '
+
           set +e
           npx --yes web-ext sign \
             --source-dir=./bili2nlm \
             --artifacts-dir=./dist-amo \
             --channel=listed \
+            --amo-metadata=/tmp/amo-metadata.json \
             --approval-timeout=300000 \
             --api-key="$AMO_JWT_ISSUER" \
             --api-secret="$AMO_JWT_SECRET" 2>&1 | tee /tmp/amo-sign.log
