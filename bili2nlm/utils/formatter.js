@@ -1,9 +1,10 @@
 /**
- * B 站字幕与元数据文本格式化模块
+ * B 站字幕、官方 AI 总结与元数据文本格式化模块
  * - 来源标题：单 P 直接用视频标题；多 P 使用「视频标题 - P{n} 分P标题」
+ * - 官方 AI 总结：合并写入同一来源文档顶部（含总体摘要与带时间戳分段大纲）
  * - 带时间戳模式：<1h 用 [MM:SS]，>=1h 用 [HH:MM:SS]
  * - 纯段落模式：合并为连贯段落
- * - 无字幕兜底模式：输出视频标题、UP主、简介与分P目录
+ * - 无字幕兜底模式：输出视频标题、UP主、官方 AI 总结（若有）、简介与分P目录
  */
 
 function pad2(num) {
@@ -77,6 +78,40 @@ function buildMetadataHeader(video, extraLines = []) {
   return lines.join('\n');
 }
 
+/**
+ * 将 B 站官方 AI 总结渲染为 Markdown 区块
+ * @param {{ available?: boolean, summary?: string, sections?: Array<{ title: string, timestampSec: number, parts?: Array<{ timestampSec: number, content: string }> }> } | null} aiSummary
+ * @param {boolean} [useHours]
+ * @returns {string}
+ */
+export function formatAiSummarySection(aiSummary, useHours = false) {
+  if (!aiSummary?.available) return '';
+
+  const lines = ['## B 站官方 AI 总结', ''];
+
+  if (aiSummary.summary) {
+    lines.push(aiSummary.summary, '');
+  }
+
+  if (Array.isArray(aiSummary.sections) && aiSummary.sections.length > 0) {
+    lines.push('### 分段大纲', '');
+    for (const section of aiSummary.sections) {
+      if (section.title) {
+        lines.push(`- ${formatTimestamp(section.timestampSec, useHours)} **${section.title}**`);
+      }
+      if (Array.isArray(section.parts)) {
+        for (const part of section.parts) {
+          lines.push(`  - ${formatTimestamp(part.timestampSec, useHours)} ${part.content}`);
+        }
+      }
+    }
+    lines.push('');
+  }
+
+  lines.push('---', '');
+  return lines.join('\n');
+}
+
 function joinPlainParagraphs(body) {
   const paragraphs = [];
   let buffer = [];
@@ -118,47 +153,60 @@ function joinPlainParagraphs(body) {
 }
 
 /**
- * 拼接完整带元数据头的字幕文档
+ * 拼接完整带元数据头（及可选官方 AI 总结）的字幕文档
  * @param {Record<string, any>} video
  * @param {Record<string, any>} track
  * @param {Array<{ from: number, to: number, content: string }>} body
- * @param {{ includeTimestamps?: boolean }} [options]
+ * @param {{ includeTimestamps?: boolean, aiSummary?: Record<string, any> | null }} [options]
  * @returns {string}
  */
 export function formatSubtitleDocument(
   video,
   track,
   body,
-  { includeTimestamps = true } = {}
+  { includeTimestamps = true, aiSummary = null } = {}
 ) {
   const maxFrom = body.reduce((max, item) => Math.max(max, Number(item.from) || 0), 0);
   const durationRef = Math.max(Number(video?.currentPage?.duration || 0), maxFrom);
   const useHours = durationRef >= 3600;
 
   const langLabel = track?.lan_doc || track?.lan || '未知语言';
-  const header = buildMetadataHeader(video, [`- **字幕语言**：${langLabel}`]);
+  const extraLines = [`- **字幕语言**：${langLabel}`];
+  if (aiSummary?.available) {
+    extraLines.push('- **AI 总结**：已附带 B 站官方 AI 总结');
+  }
+
+  const header = buildMetadataHeader(video, extraLines);
+  const summaryBlock = formatAiSummarySection(aiSummary, useHours);
 
   if (!includeTimestamps) {
-    return `${header}## 视频字幕正文（纯段落）\n\n${joinPlainParagraphs(body)}\n`;
+    return `${header}${summaryBlock}## 视频字幕正文（纯段落）\n\n${joinPlainParagraphs(body)}\n`;
   }
 
   const lines = body.map(
     (item) => `${formatTimestamp(item.from, useHours)} ${item.content.replace(/\s+/g, ' ').trim()}`
   );
-  return `${header}## 视频字幕正文（带时间戳）\n\n${lines.join('\n')}\n`;
+  return `${header}${summaryBlock}## 视频字幕正文（带时间戳）\n\n${lines.join('\n')}\n`;
 }
 
 /**
- * 无字幕兜底文档：仅导入视频标题、UP主、简介与分P目录
+ * 无字幕兜底文档：导入视频标题、UP主、官方 AI 总结（若有）、简介与分P目录
  * @param {Record<string, any>} video
+ * @param {{ aiSummary?: Record<string, any> | null }} [options]
  * @returns {string}
  */
-export function formatMetadataFallbackDocument(video) {
+export function formatMetadataFallbackDocument(video, { aiSummary = null } = {}) {
+  const useHours = Number(video?.currentPage?.duration || video?.duration || 0) >= 3600;
+  const note = aiSummary?.available
+    ? '当前视频未检测到文字字幕，已自动导入官方 AI 总结与基础信息'
+    : '当前视频未检测到 CC/AI 字幕，已自动导入基础信息与分P目录';
+
   const header = buildMetadataHeader(video, [
     `- **视频时长**：${formatDuration(video.duration)}`,
-    `- **来源说明**：当前视频未检测到 CC/AI 字幕，已自动导入基础信息与分P目录`,
+    `- **来源说明**：${note}`,
   ]);
 
+  const summaryBlock = formatAiSummarySection(aiSummary, useHours);
   const sections = [];
   const desc = (video.desc || '').trim();
   sections.push('## 视频简介', '', desc || '（该视频暂无简介）', '');
@@ -174,5 +222,5 @@ export function formatMetadataFallbackDocument(video) {
     sections.push('');
   }
 
-  return `${header}${sections.join('\n')}`;
+  return `${header}${summaryBlock}${sections.join('\n')}`;
 }

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Bili2NLM",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "一键提取哔哩哔哩（B站）视频 CC/AI 字幕并静默导入 Google NotebookLM",
   "browser_specific_settings": {
     "gecko": {
@@ -19,6 +19,9 @@
   "host_permissions": [
     "*://*.bilibili.com/*",
     "*://*.hdslb.com/*",
+    "*://*.bilivideo.com/*",
+    "*://*.bilivideo.cn/*",
+    "*://*.akamaized.net/*",
     "https://notebooklm.google.com/*",
     "https://notebook.google.com/*"
   ],

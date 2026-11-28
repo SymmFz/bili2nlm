@@ -12,12 +12,12 @@
         <img src="../icons/icon-48.png" alt="Bili2NLM" class="logo" />
         <div>
           <h1 class="title">Bili2NLM 设置</h1>
-          <p class="subtitle">B 站字幕一键导入 Google NotebookLM</p>
+          <p class="subtitle">B 站字幕与 AI 总结一键导入 Google NotebookLM</p>
         </div>
       </header>
 
       <section id="permission-banner" class="permission-banner hidden">
-        <p class="perm-text">扩展尚未获得 B 站或 NotebookLM 站点访问权限，可能影响提取与导入。</p>
+        <p class="perm-text">扩展尚未获得 B 站、音频 CDN 或 NotebookLM 全部站点权限，可能影响提取或音频兜底导入。</p>
         <button id="grant-perm-btn" type="button" class="perm-btn">立即授权站点权限</button>
       </section>
 
@@ -29,23 +29,31 @@
           </div>
           <input id="include-timestamps" type="checkbox" class="checkbox" />
         </label>
+
+        <label class="toggle-row" for="include-ai-summary">
+          <div class="toggle-info">
+            <span class="label-title">附带 B 站官方 AI 总结</span>
+            <span class="label-desc">将视频摘要与分段大纲合并写入同一来源顶部（可随时关闭）</span>
+          </div>
+          <input id="include-ai-summary" type="checkbox" class="checkbox" />
+        </label>
       </section>
 
       <section class="card">
         <label class="field-group" for="account-index">
           <span class="label-title">Google 多账号槽位</span>
-          <span class="label-desc">对应 NotebookLM 登录路径（默认 / 即 u/0）</span>
+          <span class="label-desc">对应 NotebookLM 登录路径（默认 / 即 authuser=0）</span>
           <select id="account-index" class="select">
             <option value="0">账号 #0（默认 /）</option>
-            <option value="1">账号 #1（/u/1/）</option>
-            <option value="2">账号 #2（/u/2/）</option>
-            <option value="3">账号 #3（/u/3/）</option>
-            <option value="4">账号 #4（/u/4/）</option>
-            <option value="5">账号 #5（/u/5/）</option>
-            <option value="6">账号 #6（/u/6/）</option>
-            <option value="7">账号 #7（/u/7/）</option>
-            <option value="8">账号 #8（/u/8/）</option>
-            <option value="9">账号 #9（/u/9/）</option>
+            <option value="1">账号 #1（authuser=1）</option>
+            <option value="2">账号 #2（authuser=2）</option>
+            <option value="3">账号 #3（authuser=3）</option>
+            <option value="4">账号 #4（authuser=4）</option>
+            <option value="5">账号 #5（authuser=5）</option>
+            <option value="6">账号 #6（authuser=6）</option>
+            <option value="7">账号 #7（authuser=7）</option>
+            <option value="8">账号 #8（authuser=8）</option>
+            <option value="9">账号 #9（authuser=9）</option>
           </select>
         </label>
 

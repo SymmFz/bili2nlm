@@ -94,5 +94,78 @@
       "urlFilter": "/_/LabsTailwindUi/",
       "resourceTypes": ["xmlhttprequest"]
     }
+  },
+  {
+    "id": 5,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://www.bilibili.com/"
+        },
+        {
+          "header": "Origin",
+          "operation": "remove"
+        }
+      ]
+    },
+    "condition": {
+      "requestDomains": ["bilivideo.com", "bilivideo.cn", "akamaized.net"],
+      "excludedInitiatorDomains": ["bilibili.com"],
+      "resourceTypes": ["xmlhttprequest"]
+    }
+  },
+  {
+    "id": 6,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Origin",
+          "operation": "set",
+          "value": "https://notebook.google.com"
+        },
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://notebook.google.com/"
+        }
+      ]
+    },
+    "condition": {
+      "requestDomains": ["notebook.google.com"],
+      "excludedInitiatorDomains": ["google.com"],
+      "urlFilter": "/upload/_/",
+      "resourceTypes": ["xmlhttprequest"]
+    }
+  },
+  {
+    "id": 7,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Origin",
+          "operation": "set",
+          "value": "https://notebooklm.google.com"
+        },
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://notebooklm.google.com/"
+        }
+      ]
+    },
+    "condition": {
+      "requestDomains": ["notebooklm.google.com"],
+      "excludedInitiatorDomains": ["google.com"],
+      "urlFilter": "/upload/_/",
+      "resourceTypes": ["xmlhttprequest"]
+    }
   }
 ]

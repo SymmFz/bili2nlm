@@ -8,6 +8,7 @@ export const STORAGE_KEY = 'bili2nlm_settings';
 
 export const DEFAULT_SETTINGS = Object.freeze({
   includeTimestamps: true,
+  includeAiSummary: true,
   googleAccountIndex: 0,
   defaultTargetMode: 'existing',
 });
@@ -34,6 +35,10 @@ export function normalizeSettings(raw = {}) {
       typeof raw.includeTimestamps === 'boolean'
         ? raw.includeTimestamps
         : DEFAULT_SETTINGS.includeTimestamps,
+    includeAiSummary:
+      typeof raw.includeAiSummary === 'boolean'
+        ? raw.includeAiSummary
+        : DEFAULT_SETTINGS.includeAiSummary,
     googleAccountIndex: normalizeAccountIndex(raw.googleAccountIndex),
     defaultTargetMode:
       raw.defaultTargetMode === 'new' ? 'new' : DEFAULT_SETTINGS.defaultTargetMode,

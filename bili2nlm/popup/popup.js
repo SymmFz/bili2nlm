@@ -11,11 +11,15 @@ const ext = globalThis.browser ?? globalThis.chrome;
 const REQUIRED_ORIGINS = [
   '*://*.bilibili.com/*',
   '*://*.hdslb.com/*',
+  '*://*.bilivideo.com/*',
+  '*://*.bilivideo.cn/*',
+  '*://*.akamaized.net/*',
   'https://notebooklm.google.com/*',
   'https://notebook.google.com/*',
 ];
 
 const includeTimestampsEl = document.getElementById('include-timestamps');
+const includeAiSummaryEl = document.getElementById('include-ai-summary');
 const accountIndexEl = document.getElementById('account-index');
 const defaultModeEl = document.getElementById('default-mode');
 const saveStatusEl = document.getElementById('save-status');
@@ -61,6 +65,7 @@ async function persistChange(partial) {
 async function init() {
   const settings = await getSettings();
   includeTimestampsEl.checked = settings.includeTimestamps;
+  includeAiSummaryEl.checked = settings.includeAiSummary;
   accountIndexEl.value = String(settings.googleAccountIndex);
   defaultModeEl.value = settings.defaultTargetMode;
   updateNlmLink(settings.googleAccountIndex);
@@ -69,6 +74,10 @@ async function init() {
 
   includeTimestampsEl.addEventListener('change', () => {
     persistChange({ includeTimestamps: Boolean(includeTimestampsEl.checked) });
+  });
+
+  includeAiSummaryEl.addEventListener('change', () => {
+    persistChange({ includeAiSummary: Boolean(includeAiSummaryEl.checked) });
   });
 
   accountIndexEl.addEventListener('change', () => {

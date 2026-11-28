@@ -21,6 +21,8 @@
     searchFilter: '',
     mode: 'existing', // 'existing' | 'new'
     includeTimestamps: true,
+    includeAiSummary: true,
+    lastUsedAiSummary: false,
     accountIndex: 0,
     accountEmail: null,
     notebookHomeUrl: 'https://notebook.google.com/',
@@ -94,16 +96,156 @@
     return svg;
   }
 
+  function parseRgbColor(colorStr) {
+    if (!colorStr || typeof colorStr !== 'string') return null;
+    const match = colorStr.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+    if (!match) return null;
+    const alpha = match[4] === undefined ? 1 : Number(match[4]);
+    if (!Number.isFinite(alpha) || alpha <= 0.1) return null;
+    return {
+      r: Number(match[1]),
+      g: Number(match[2]),
+      b: Number(match[3]),
+    };
+  }
+
+  function detectDarkMode() {
+    const htmlEl = document.documentElement;
+    const bodyEl = document.body;
+
+    if (
+      htmlEl?.getAttribute('data-darkreader-scheme') === 'dark' ||
+      htmlEl?.classList.contains('dark') ||
+      htmlEl?.classList.contains('theme-dark') ||
+      bodyEl?.classList.contains('dark') ||
+      bodyEl?.classList.contains('integrated-dark') ||
+      document.cookie.includes('theme_style=dark')
+    ) {
+      return true;
+    }
+
+    const candidates = [
+      document.querySelector('#arc_toolbar_report'),
+      document.querySelector('#app'),
+      bodyEl,
+      htmlEl,
+    ].filter(Boolean);
+
+    for (const el of candidates) {
+      const bg = parseRgbColor(getComputedStyle(el).backgroundColor);
+      if (bg) {
+        const luminance = 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b;
+        return luminance < 120;
+      }
+    }
+
+    return Boolean(window.matchMedia?.('(prefers-color-scheme: dark)')?.matches);
+  }
+
+  function syncThemeClass() {
+    if (!hostEl) return;
+    hostEl.classList.toggle('bili2nlm-dark', detectDarkMode());
+  }
+
   function buildStyles() {
     const style = document.createElement('style');
     style.textContent = `
       :host {
+        color-scheme: light;
+        --b2n-btn-bg: var(--graph_bg_thin, rgba(0, 0, 0, 0.04));
+        --b2n-btn-bg-hover: rgba(251, 114, 153, 0.1);
+        --b2n-btn-border: var(--line_regular, rgba(0, 0, 0, 0.1));
+        --b2n-btn-text: var(--text1, #18191c);
+        --b2n-btn-hover-text: var(--brand_pink, #fb7299);
+        --b2n-btn-hover-border: rgba(251, 114, 153, 0.55);
+        --b2n-btn-active-border: #4285f4;
+        --b2n-btn-active-text: #1a73e8;
+        --b2n-accent: var(--brand_pink, #fb7299);
+
+        --b2n-surface: #ffffff;
+        --b2n-surface-muted: #f6f7f8;
+        --b2n-surface-subtle: #f8f9fa;
+        --b2n-border: #e3e5e7;
+        --b2n-border-soft: #f1f2f3;
+        --b2n-input-bg: #ffffff;
+        --b2n-input-border: #d9dce0;
+        --b2n-text: #18191c;
+        --b2n-text-secondary: #4e5359;
+        --b2n-text-muted: #61666d;
+        --b2n-text-hint: #797f87;
+        --b2n-shadow: 0 14px 36px rgba(15, 23, 42, 0.18);
+
+        --b2n-badge-bg: #e8f0fe;
+        --b2n-badge-text: #1a73e8;
+        --b2n-sec-btn-bg: #eef4ff;
+        --b2n-sec-btn-bg-hover: #e1ecff;
+        --b2n-sec-btn-border: #4285f4;
+        --b2n-sec-btn-text: #1a73e8;
+
+        --b2n-info-bg: #eef4ff;
+        --b2n-info-border: #c6dafc;
+        --b2n-info-text: #1967d2;
+        --b2n-success-bg: #e6f4ea;
+        --b2n-success-border: #b7dfc1;
+        --b2n-success-text: #137333;
+        --b2n-warn-bg: #fef7e0;
+        --b2n-warn-border: #f7dc8d;
+        --b2n-warn-text: #8a5300;
+        --b2n-error-bg: #fce8e6;
+        --b2n-error-border: #f4c7c3;
+        --b2n-error-text: #b3261e;
+
         display: inline-flex;
         align-items: center;
         vertical-align: middle;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-        color: #18191c;
+        color: var(--b2n-text);
         line-height: 1.4;
+      }
+      :host(.bili2nlm-dark) {
+        color-scheme: dark;
+        --b2n-btn-bg: rgba(255, 255, 255, 0.08);
+        --b2n-btn-bg-hover: rgba(251, 114, 153, 0.16);
+        --b2n-btn-border: rgba(255, 255, 255, 0.14);
+        --b2n-btn-text: #e7e9ec;
+        --b2n-btn-hover-text: #ff8fb1;
+        --b2n-btn-hover-border: rgba(255, 143, 177, 0.55);
+        --b2n-btn-active-border: #6ba5ff;
+        --b2n-btn-active-text: #8ab4f8;
+        --b2n-accent: #ff8fb1;
+
+        --b2n-surface: #1c1e22;
+        --b2n-surface-muted: #262930;
+        --b2n-surface-subtle: #23262d;
+        --b2n-border: rgba(255, 255, 255, 0.12);
+        --b2n-border-soft: rgba(255, 255, 255, 0.08);
+        --b2n-input-bg: #262930;
+        --b2n-input-border: rgba(255, 255, 255, 0.16);
+        --b2n-text: #e7e9ec;
+        --b2n-text-secondary: #c4c9d1;
+        --b2n-text-muted: #9ea4ad;
+        --b2n-text-hint: #878d96;
+        --b2n-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+
+        --b2n-badge-bg: rgba(138, 180, 248, 0.16);
+        --b2n-badge-text: #8ab4f8;
+        --b2n-sec-btn-bg: rgba(138, 180, 248, 0.14);
+        --b2n-sec-btn-bg-hover: rgba(138, 180, 248, 0.22);
+        --b2n-sec-btn-border: rgba(138, 180, 248, 0.55);
+        --b2n-sec-btn-text: #8ab4f8;
+
+        --b2n-info-bg: rgba(138, 180, 248, 0.14);
+        --b2n-info-border: rgba(138, 180, 248, 0.32);
+        --b2n-info-text: #9bc1ff;
+        --b2n-success-bg: rgba(129, 201, 149, 0.14);
+        --b2n-success-border: rgba(129, 201, 149, 0.34);
+        --b2n-success-text: #81c995;
+        --b2n-warn-bg: rgba(253, 214, 99, 0.14);
+        --b2n-warn-border: rgba(253, 214, 99, 0.34);
+        --b2n-warn-text: #fdd663;
+        --b2n-error-bg: rgba(242, 139, 130, 0.14);
+        --b2n-error-border: rgba(242, 139, 130, 0.34);
+        --b2n-error-text: #f28b82;
       }
       :host(.bili2nlm-floating) {
         position: fixed;
@@ -120,15 +262,15 @@
         gap: 6px;
         height: 30px;
         padding: 0 11px;
-        border: 1px solid rgba(251, 114, 153, 0.45);
+        border: 1px solid var(--b2n-btn-border);
         border-radius: 6px;
-        background: linear-gradient(135deg, rgba(251, 114, 153, 0.1), rgba(66, 133, 244, 0.1));
-        color: #18191c;
+        background: var(--b2n-btn-bg);
+        color: var(--b2n-btn-text);
         font-size: 13px;
         font-weight: 500;
         cursor: pointer;
         white-space: nowrap;
-        transition: all 0.18s ease;
+        transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
         margin-left: 8px;
       }
       :host(.bili2nlm-floating) .trigger-btn {
@@ -136,36 +278,36 @@
         height: 38px;
         padding: 0 14px;
         border-radius: 999px;
-        background: #ffffff;
-        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+        background: var(--b2n-surface);
+        box-shadow: var(--b2n-shadow);
       }
       .trigger-btn:hover {
-        border-color: #fb7299;
-        color: #fb7299;
-        background: linear-gradient(135deg, rgba(251, 114, 153, 0.16), rgba(66, 133, 244, 0.16));
+        border-color: var(--b2n-btn-hover-border);
+        color: var(--b2n-btn-hover-text);
+        background: var(--b2n-btn-bg-hover);
       }
       .trigger-btn.active {
-        border-color: #4285f4;
-        color: #1a73e8;
+        border-color: var(--b2n-btn-active-border);
+        color: var(--b2n-btn-active-text);
       }
       .trigger-icon {
         display: inline-flex;
-        color: #fb7299;
+        color: var(--b2n-accent);
       }
       .panel {
         position: fixed;
         z-index: 2147483640;
-        width: 368px;
+        width: 376px;
         max-width: calc(100vw - 24px);
-        background: #ffffff;
-        border: 1px solid #e3e5e7;
+        background: var(--b2n-surface);
+        border: 1px solid var(--b2n-border);
         border-radius: 12px;
-        box-shadow: 0 14px 36px rgba(15, 23, 42, 0.18);
+        box-shadow: var(--b2n-shadow);
         padding: 14px;
         display: none;
         flex-direction: column;
         gap: 11px;
-        color: #18191c;
+        color: var(--b2n-text);
         font-size: 13px;
       }
       .panel.open {
@@ -176,7 +318,7 @@
         align-items: flex-start;
         justify-content: space-between;
         gap: 8px;
-        border-bottom: 1px solid #f1f2f3;
+        border-bottom: 1px solid var(--b2n-border-soft);
         padding-bottom: 9px;
       }
       .panel-title-wrap {
@@ -189,20 +331,20 @@
         gap: 6px;
         font-size: 14px;
         font-weight: 600;
-        color: #18191c;
+        color: var(--b2n-text);
       }
       .account-badge {
         font-size: 11px;
         font-weight: 500;
-        color: #1a73e8;
-        background: #e8f0fe;
+        color: var(--b2n-badge-text);
+        background: var(--b2n-badge-bg);
         padding: 1px 6px;
         border-radius: 999px;
       }
       .video-subtitle {
         margin-top: 3px;
         font-size: 12px;
-        color: #61666d;
+        color: var(--b2n-text-muted);
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -215,7 +357,7 @@
       .icon-btn {
         border: none;
         background: transparent;
-        color: #61666d;
+        color: var(--b2n-text-muted);
         width: 26px;
         height: 26px;
         border-radius: 6px;
@@ -226,14 +368,14 @@
         font-size: 14px;
       }
       .icon-btn:hover {
-        background: #f1f2f3;
-        color: #18191c;
+        background: var(--b2n-surface-muted);
+        color: var(--b2n-text);
       }
       .tabs {
         display: grid;
         grid-template-columns: 1fr 1fr;
         gap: 6px;
-        background: #f6f7f8;
+        background: var(--b2n-surface-muted);
         padding: 3px;
         border-radius: 8px;
       }
@@ -244,13 +386,13 @@
         border-radius: 6px;
         font-size: 12px;
         font-weight: 500;
-        color: #61666d;
+        color: var(--b2n-text-muted);
         cursor: pointer;
       }
       .tab-btn.active {
-        background: #ffffff;
-        color: #18191c;
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+        background: var(--b2n-surface);
+        color: var(--b2n-text);
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
       }
       .section {
         display: flex;
@@ -260,7 +402,7 @@
       .field-label {
         font-size: 12px;
         font-weight: 500;
-        color: #4e5359;
+        color: var(--b2n-text-secondary);
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -269,23 +411,32 @@
         width: 100%;
         height: 34px;
         padding: 0 10px;
-        border: 1px solid #d9dce0;
+        border: 1px solid var(--b2n-input-border);
         border-radius: 7px;
         font-size: 13px;
-        color: #18191c;
-        background: #ffffff;
+        color: var(--b2n-text);
+        background: var(--b2n-input-bg);
         outline: none;
+      }
+      .input::placeholder {
+        color: var(--b2n-text-hint);
       }
       .input:focus, .select:focus {
         border-color: #4285f4;
-        box-shadow: 0 0 0 2px rgba(66, 133, 244, 0.14);
+        box-shadow: 0 0 0 2px rgba(66, 133, 244, 0.18);
+      }
+      .options-group {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
       }
       .options-row {
         display: flex;
         align-items: center;
         justify-content: space-between;
         padding: 6px 8px;
-        background: #f8f9fa;
+        background: var(--b2n-surface-subtle);
+        border: 1px solid var(--b2n-border-soft);
         border-radius: 7px;
         font-size: 12px;
       }
@@ -295,11 +446,15 @@
         gap: 6px;
         cursor: pointer;
         user-select: none;
-        color: #2f3338;
+        color: var(--b2n-text);
+      }
+      .checkbox-label input[type="checkbox"] {
+        accent-color: #fb7299;
+        cursor: pointer;
       }
       .hint-text {
         font-size: 11px;
-        color: #797f87;
+        color: var(--b2n-text-hint);
       }
       .primary-btn {
         width: 100%;
@@ -324,16 +479,20 @@
         width: 100%;
         min-height: 34px;
         padding: 6px 10px;
-        border: 1px solid #4285f4;
+        border: 1px solid var(--b2n-sec-btn-border);
         border-radius: 7px;
-        background: #eef4ff;
-        color: #1a73e8;
+        background: var(--b2n-sec-btn-bg);
+        color: var(--b2n-sec-btn-text);
         font-size: 12px;
         font-weight: 600;
         cursor: pointer;
       }
       .secondary-btn:hover:not(:disabled) {
-        background: #e1ecff;
+        background: var(--b2n-sec-btn-bg-hover);
+      }
+      .secondary-btn:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
       }
       .status-box {
         border-radius: 8px;
@@ -347,24 +506,24 @@
         display: flex;
       }
       .status-box.info {
-        background: #eef4ff;
-        border: 1px solid #c6dafc;
-        color: #1967d2;
+        background: var(--b2n-info-bg);
+        border: 1px solid var(--b2n-info-border);
+        color: var(--b2n-info-text);
       }
       .status-box.success {
-        background: #e6f4ea;
-        border: 1px solid #b7dfc1;
-        color: #137333;
+        background: var(--b2n-success-bg);
+        border: 1px solid var(--b2n-success-border);
+        color: var(--b2n-success-text);
       }
       .status-box.warn {
-        background: #fef7e0;
-        border: 1px solid #f7dc8d;
-        color: #8a5300;
+        background: var(--b2n-warn-bg);
+        border: 1px solid var(--b2n-warn-border);
+        color: var(--b2n-warn-text);
       }
       .status-box.error {
-        background: #fce8e6;
-        border: 1px solid #f4c7c3;
-        color: #b3261e;
+        background: var(--b2n-error-bg);
+        border: 1px solid var(--b2n-error-border);
+        color: var(--b2n-error-text);
       }
       .status-actions {
         display: flex;
@@ -408,6 +567,7 @@
   function createShadowUI() {
     hostEl = document.createElement('div');
     hostEl.id = HOST_ID;
+    syncThemeClass();
     shadowRoot = hostEl.attachShadow({ mode: 'open' });
     shadowRoot.appendChild(buildStyles());
 
@@ -531,7 +691,10 @@
     newSection.appendChild(newLabel);
     newSection.appendChild(newTitleInput);
 
-    // Format row
+    // Format options group
+    const optionsGroup = document.createElement('div');
+    optionsGroup.className = 'options-group';
+
     const optionsRow = document.createElement('div');
     optionsRow.className = 'options-row';
 
@@ -552,6 +715,29 @@
     optionsRow.appendChild(tsLabel);
     optionsRow.appendChild(formatHint);
 
+    const aiRow = document.createElement('div');
+    aiRow.className = 'options-row';
+
+    const aiLabel = document.createElement('label');
+    aiLabel.className = 'checkbox-label';
+    const aiCheckbox = document.createElement('input');
+    aiCheckbox.type = 'checkbox';
+    aiCheckbox.checked = true;
+    const aiSpan = document.createElement('span');
+    aiSpan.textContent = '附带 B 站官方 AI 总结';
+    aiLabel.appendChild(aiCheckbox);
+    aiLabel.appendChild(aiSpan);
+
+    const aiHint = document.createElement('span');
+    aiHint.className = 'hint-text';
+    aiHint.textContent = '摘要 + 分段大纲';
+
+    aiRow.appendChild(aiLabel);
+    aiRow.appendChild(aiHint);
+
+    optionsGroup.appendChild(optionsRow);
+    optionsGroup.appendChild(aiRow);
+
     // Primary import button
     const importBtn = document.createElement('button');
     importBtn.type = 'button';
@@ -571,7 +757,7 @@
     panel.appendChild(tabs);
     panel.appendChild(existingSection);
     panel.appendChild(newSection);
-    panel.appendChild(optionsRow);
+    panel.appendChild(optionsGroup);
     panel.appendChild(importBtn);
     panel.appendChild(statusBox);
 
@@ -595,6 +781,7 @@
       newTitleInput,
       tsCheckbox,
       formatHint,
+      aiCheckbox,
       importBtn,
       statusBox,
       statusText,
@@ -707,6 +894,7 @@
     ui.newSection.classList.toggle('hidden', isExisting);
 
     ui.tsCheckbox.checked = state.includeTimestamps;
+    ui.aiCheckbox.checked = state.includeAiSummary;
     ui.formatHint.textContent = state.includeTimestamps
       ? '[MM:SS] / [HH:MM:SS]'
       : '纯段落无时间戳';
@@ -754,13 +942,23 @@
     } else if (state.statusPhase === 'no_subtitle') {
       ui.statusBox.classList.add('warn');
       ui.statusText.textContent = state.needBiliLogin
-        ? '未检测到可用字幕（请先登录 B 站以解锁 AI/CC 字幕，或直接导入视频基础信息）。'
-        : '未检测到可用字幕（该视频无 CC 字幕与 AI 字幕）。';
+        ? '未检测到可用文字字幕（请先登录 B 站解锁字幕，或使用下方免费兜底方案）。'
+        : '未检测到文字字幕（该视频无 CC/AI 字幕，可使用下方免费兜底方案）。';
+
+      const audioBtn = document.createElement('button');
+      audioBtn.type = 'button';
+      audioBtn.className = 'secondary-btn';
+      audioBtn.textContent = '上传视频音频由 NotebookLM 自动转写（免费）';
+      audioBtn.disabled = !canSubmitExisting;
+      audioBtn.addEventListener('click', handleAudioFallbackImport);
+      ui.statusActions.appendChild(audioBtn);
 
       const fallbackBtn = document.createElement('button');
       fallbackBtn.type = 'button';
       fallbackBtn.className = 'secondary-btn';
-      fallbackBtn.textContent = '仅导入视频标题、UP主、简介与分P目录';
+      fallbackBtn.textContent = state.pendingFallback?.aiSummaryAvailable
+        ? '仅导入视频信息与官方 AI 总结'
+        : '仅导入视频标题、UP主、简介与分P目录';
       fallbackBtn.disabled = !canSubmitExisting;
       fallbackBtn.addEventListener('click', handleFallbackImport);
       ui.statusActions.appendChild(fallbackBtn);
@@ -808,6 +1006,7 @@
     const settingsRes = await sendBgMessage({ action: 'GET_SETTINGS' });
     if (settingsRes?.ok) {
       state.includeTimestamps = settingsRes.settings.includeTimestamps;
+      state.includeAiSummary = settingsRes.settings.includeAiSummary !== false;
       state.accountIndex = settingsRes.settings.googleAccountIndex;
       state.mode = settingsRes.settings.defaultTargetMode || 'existing';
       state.notebookHomeUrl = settingsRes.notebookHomeUrl;
@@ -909,7 +1108,8 @@
     }
 
     state.statusPhase = 'success';
-    state.statusMessage = `导入成功！（来源：${uploadRes.sourceTitle}）`;
+    const aiTag = state.lastUsedAiSummary ? '含官方 AI 总结 · ' : '';
+    state.statusMessage = `导入成功！（${aiTag}来源：${uploadRes.sourceTitle}）`;
     state.resultNotebookUrl = uploadRes.notebookUrl || '';
     renderUI();
   }
@@ -924,8 +1124,9 @@
     }
 
     state.statusPhase = 'extracting';
-    state.statusMessage = '正在提取 B 站字幕...';
+    state.statusMessage = '正在提取 B 站字幕与 AI 总结...';
     state.pendingFallback = null;
+    state.lastUsedAiSummary = false;
     state.resultNotebookUrl = '';
     renderUI();
 
@@ -933,6 +1134,7 @@
       action: 'EXTRACT_SUBTITLE',
       url: state.currentUrl,
       includeTimestamps: state.includeTimestamps,
+      includeAiSummary: state.includeAiSummary,
     });
 
     if (!extractRes?.ok) {
@@ -948,12 +1150,16 @@
       state.defaultSourceTitle = extractRes.sourceTitle;
     }
 
+    state.lastUsedAiSummary = Boolean(extractRes.aiSummaryAvailable);
+
     if (!extractRes.hasSubtitle) {
       state.statusPhase = 'no_subtitle';
       state.needBiliLogin = Boolean(extractRes.needLogin);
       state.pendingFallback = {
         sourceTitle: extractRes.sourceTitle,
         fallbackContent: extractRes.fallbackContent,
+        aiSummaryAvailable: Boolean(extractRes.aiSummaryAvailable),
+        video: extractRes.video,
       };
       renderUI();
       return;
@@ -968,6 +1174,71 @@
       state.pendingFallback.sourceTitle,
       state.pendingFallback.fallbackContent
     );
+  }
+
+  async function handleAudioFallbackImport() {
+    if (state.mode === 'existing' && !state.selectedNotebookId) {
+      state.statusPhase = 'error';
+      state.errorCode = 'VALIDATION';
+      state.statusMessage = '请先选择一个目标笔记本，或切换至「新建笔记本」。';
+      renderUI();
+      return;
+    }
+
+    state.statusPhase = 'connecting';
+    state.statusMessage = '正在下载 B 站低码率音频并上传至 NotebookLM（请稍候）...';
+    state.resultNotebookUrl = '';
+    renderUI();
+
+    const targetMode = state.mode;
+    const sourceTitle =
+      state.pendingFallback?.sourceTitle ||
+      state.defaultSourceTitle ||
+      getPageTitleFallback();
+    const newNotebookTitle =
+      ui?.newTitleInput?.value?.trim() ||
+      state.newNotebookTitle ||
+      state.videoInfo?.title ||
+      sourceTitle;
+
+    const audioRes = await sendBgMessage({
+      action: 'UPLOAD_AUDIO_FALLBACK',
+      url: state.currentUrl,
+      video: state.pendingFallback?.video || state.videoInfo,
+      mode: targetMode,
+      notebookId: state.selectedNotebookId,
+      newNotebookTitle,
+      sourceTitle,
+    });
+
+    if (!audioRes?.ok) {
+      state.statusPhase = 'error';
+      state.errorCode = audioRes?.errorCode || 'RPC_ERROR';
+      state.statusMessage = audioRes?.errorMessage || '上传音频至 NotebookLM 失败';
+      renderUI();
+      return;
+    }
+
+    if (audioRes.createdNotebook) {
+      state.notebooks = [
+        {
+          id: audioRes.createdNotebook.id,
+          title: audioRes.createdNotebook.title,
+          emoji: '📓',
+          sourceCount: 1,
+        },
+        ...state.notebooks,
+      ];
+      state.selectedNotebookId = audioRes.createdNotebook.id;
+    }
+
+    const sizeMb = audioRes.byteLength
+      ? `${(audioRes.byteLength / 1024 / 1024).toFixed(1)} MB`
+      : '';
+    state.statusPhase = 'success';
+    state.statusMessage = `音频已上传${sizeMb ? `（${sizeMb}）` : ''}！NotebookLM 正在后台自动转写（来源：${audioRes.sourceTitle}）`;
+    state.resultNotebookUrl = audioRes.notebookUrl || '';
+    renderUI();
   }
 
   function bindEvents() {
@@ -1028,6 +1299,11 @@
       renderUI();
     });
 
+    ui.aiCheckbox.addEventListener('change', (e) => {
+      state.includeAiSummary = Boolean(e.target.checked);
+      renderUI();
+    });
+
     ui.importBtn.addEventListener('click', handleImport);
 
     document.addEventListener('click', (e) => {
@@ -1074,6 +1350,8 @@
 
     if (!hostEl) {
       createShadowUI();
+    } else {
+      syncThemeClass();
     }
 
     const target = findMountTarget();
@@ -1082,6 +1360,7 @@
       if (hostEl.parentElement !== target.el) {
         target.el.appendChild(hostEl);
       }
+      syncThemeClass();
       return;
     }
 
@@ -1090,6 +1369,7 @@
       if (!hostEl.isConnected) {
         document.body.appendChild(hostEl);
       }
+      syncThemeClass();
     }
   }
 
@@ -1147,8 +1427,24 @@
     setInterval(onUrlMaybeChanged, 600);
   }
 
+  function startThemeObserver() {
+    const themeObserver = new MutationObserver(() => syncThemeClass());
+    const attrFilter = ['class', 'style', 'data-darkreader-scheme', 'lab-style'];
+    if (document.documentElement) {
+      themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: attrFilter });
+    }
+    if (document.body) {
+      themeObserver.observe(document.body, { attributes: true, attributeFilter: attrFilter });
+    }
+    window.matchMedia?.('(prefers-color-scheme: dark)')?.addEventListener('change', syncThemeClass);
+  }
+
   // 初始挂载（等待 B 站工具栏渲染，5 秒后仍未找到则启用右下角悬浮胶囊兜底）
   ensureMounted(false);
-  setTimeout(() => ensureMounted(true), 5000);
+  setTimeout(() => {
+    ensureMounted(true);
+    syncThemeClass();
+  }, 5000);
   startSpaObserver();
+  startThemeObserver();
 })();
