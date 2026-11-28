@@ -4,7 +4,7 @@
 
 ## 安装
 
-- **Firefox 商店（推荐）**：前往 [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/fdaa7e6104d84cf9b2b2/) 点击「添加到 Firefox」即可安装并自动接收更新。
+- **Firefox 商店（暂未上架，无法使用）**：前往 [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/fdaa7e6104d84cf9b2b2/) 点击「添加到 Firefox」即可安装并自动接收更新。
 - **GitHub Releases**：也可以在 [Releases](https://github.com/SymmFz/bili2nlm/releases) 下载对应版本安装包。
 
 ## 怎么用
