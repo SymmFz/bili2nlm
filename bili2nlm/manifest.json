@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Bili2NLM",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "一键提取哔哩哔哩（B站）视频 CC/AI 字幕并静默导入 Google NotebookLM",
   "homepage_url": "https://github.com/SymmFz/bili2nlm",
   "browser_specific_settings": {
