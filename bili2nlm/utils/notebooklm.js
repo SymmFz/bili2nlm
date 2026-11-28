@@ -1,0 +1,554 @@
+/**
+ * Google NotebookLM 逆向 batchexecute RPC 客户端
+ * - 自动提取 SNlM0e (CSRF) 与 FdrFJe (f.sid)
+ * - 兼容 notebooklm.google.com 与 notebook.google.com 双域名重定向
+ * - 支持 Google 多账号槽位（u/0, u/1, u/2...）
+ * - 支持 Token 失效时自动刷新并重试一次
+ */
+
+import {
+  BATCHEXECUTE_PATH,
+  DEFAULT_HL,
+  NOTEBOOKLM_ALLOWED_ORIGINS,
+  NOTEBOOKLM_DEFAULT_ORIGIN,
+  RPC_IDS,
+  TOKEN_KEYS,
+  buildAddTextSourceParams,
+  buildCreateNotebookParams,
+  buildListNotebooksParams,
+} from './rpc-config.js';
+import {
+  buildNotebookDirectUrl,
+  buildNotebookHomeUrl,
+  normalizeAccountIndex,
+} from './storage.js';
+
+export class NotebookLMError extends Error {
+  /**
+   * @param {string} code
+   * @param {string} message
+   * @param {Record<string, unknown>} [details]
+   */
+  constructor(code, message, details = {}) {
+    super(message);
+    this.name = 'NotebookLMError';
+    this.code = code;
+    this.details = details;
+  }
+}
+
+const TOKEN_CACHE_TTL_MS = 20 * 60 * 1000;
+const tokenCache = new Map();
+
+/**
+ * 清空指定账号或全部账号的 Token 缓存
+ * @param {number} [accountIndex]
+ */
+export function clearTokenCache(accountIndex) {
+  if (typeof accountIndex === 'number') {
+    tokenCache.delete(normalizeAccountIndex(accountIndex));
+  } else {
+    tokenCache.clear();
+  }
+}
+
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function decodeHtmlEntities(str) {
+  return str
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/\\u003d/gi, '=')
+    .replace(/\\u0026/gi, '&');
+}
+
+/**
+ * 从 NotebookLM 首页 HTML 的 WIZ_global_data 中容错提取字段
+ * 兼容双引号、单引号与 HTML 转义引号
+ * @param {string} html
+ * @param {string} key
+ * @returns {string | null}
+ */
+export function extractWizField(html, key) {
+  if (!html || typeof html !== 'string') return null;
+  const k = escapeRegExp(key);
+  const patterns = [
+    new RegExp(`"${k}"\\s*:\\s*"([^"\\\\]*(?:\\\\.[^"\\\\]*)*)"`),
+    new RegExp(`'${k}'\\s*:\\s*'([^'\\\\]*(?:\\\\.[^'\\\\]*)*)'`),
+    new RegExp(`&quot;${k}&quot;\\s*:\\s*&quot;([^&]*)&quot;`),
+  ];
+
+  for (const regex of patterns) {
+    const match = html.match(regex);
+    if (match && match[1]) {
+      return decodeHtmlEntities(match[1]);
+    }
+  }
+  return null;
+}
+
+function isGoogleLoginUrl(urlStr) {
+  if (!urlStr) return false;
+  try {
+    const u = new URL(urlStr);
+    return (
+      u.hostname === 'accounts.google.com' ||
+      u.pathname.includes('/ServiceLogin') ||
+      u.pathname.includes('/signin')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function resolveAllowedOrigin(finalUrl) {
+  try {
+    const origin = new URL(finalUrl).origin;
+    if (NOTEBOOKLM_ALLOWED_ORIGINS.includes(origin)) {
+      return origin;
+    }
+  } catch {
+    // 忽略解析异常，回退默认域名
+  }
+  return NOTEBOOKLM_DEFAULT_ORIGIN;
+}
+
+async function fetchWithTimeout(fetchFn, url, options, timeoutMs, timeoutMessage) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetchFn(url, { ...options, signal: controller.signal });
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new NotebookLMError('TIMEOUT', timeoutMessage);
+    }
+    throw new NotebookLMError(
+      'NETWORK_ERROR',
+      `网络请求失败（${url}）：${err?.message || String(err)}`
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 拉取并解析 NotebookLM 页面中的动态凭证（SNlM0e / FdrFJe / cfb2h / oPEP7c）
+ * @param {number} [accountIndex]
+ * @param {{ forceRefresh?: boolean, fetchFn?: typeof fetch }} [options]
+ */
+export async function fetchSessionTokens(
+  accountIndex = 0,
+  { forceRefresh = false, fetchFn = fetch } = {}
+) {
+  const idx = normalizeAccountIndex(accountIndex);
+  const now = Date.now();
+  const cached = tokenCache.get(idx);
+  if (!forceRefresh && cached && now - cached.fetchedAt < TOKEN_CACHE_TTL_MS) {
+    return cached;
+  }
+
+  const homeUrl = buildNotebookHomeUrl(NOTEBOOKLM_DEFAULT_ORIGIN, idx);
+  const resp = await fetchWithTimeout(
+    fetchFn,
+    homeUrl,
+    {
+      method: 'GET',
+      credentials: 'include',
+      redirect: 'follow',
+    },
+    20000,
+    '连接 NotebookLM 首页超时，请检查网络或代理设置'
+  );
+
+  if (isGoogleLoginUrl(resp.url)) {
+    throw new NotebookLMError(
+      'AUTH_REQUIRED',
+      `Google 账号槽位 #${idx} 未登录，请先在 Firefox 中登录 NotebookLM`
+    );
+  }
+
+  const html = await resp.text();
+  if (!resp.ok) {
+    throw new NotebookLMError(
+      'NETWORK_ERROR',
+      `访问 NotebookLM 失败（HTTP ${resp.status}）`,
+      { status: resp.status, url: resp.url }
+    );
+  }
+
+  const csrfToken = extractWizField(html, TOKEN_KEYS.CSRF);
+  const sessionId = extractWizField(html, TOKEN_KEYS.SESSION_ID);
+  const buildLabel = extractWizField(html, TOKEN_KEYS.BUILD_LABEL);
+  const accountEmail = extractWizField(html, TOKEN_KEYS.ACCOUNT_EMAIL);
+
+  if (!csrfToken || !sessionId) {
+    if (
+      isGoogleLoginUrl(resp.url) ||
+      html.includes('accounts.google.com/ServiceLogin') ||
+      html.includes('accounts.google.com/v3/signin')
+    ) {
+      throw new NotebookLMError(
+        'AUTH_REQUIRED',
+        `Google 账号槽位 #${idx} 未登录或登录已过期，请先登录 NotebookLM`
+      );
+    }
+    throw new NotebookLMError(
+      'PAGE_DRIFT',
+      '未能从 NotebookLM 页面提取 SNlM0e / FdrFJe 凭证（可能尚未登录或页面结构已变更）',
+      { finalUrl: resp.url }
+    );
+  }
+
+  const tokens = {
+    accountIndex: idx,
+    origin: resolveAllowedOrigin(resp.url),
+    csrfToken,
+    sessionId,
+    buildLabel: buildLabel || null,
+    accountEmail: accountEmail || null,
+    fetchedAt: now,
+  };
+
+  tokenCache.set(idx, tokens);
+  return tokens;
+}
+
+/**
+ * 编码 batchexecute POST 表单体 (`f.req=...&at=...&`)
+ * @param {string} rpcId
+ * @param {unknown[]} params
+ * @param {string} csrfToken
+ * @returns {string}
+ */
+export function encodeBatchExecuteBody(rpcId, params, csrfToken) {
+  const envelope = [[[rpcId, JSON.stringify(params), null, 'generic']]];
+  return (
+    `f.req=${encodeURIComponent(JSON.stringify(envelope))}` +
+    `&at=${encodeURIComponent(csrfToken)}&`
+  );
+}
+
+function collectJsonChunks(text) {
+  const cleaned = String(text || '')
+    .replace(/^\)\]\}'\s*/, '')
+    .trim();
+
+  if (!cleaned) return [];
+
+  const chunks = [];
+  const lines = cleaned.split(/\r?\n/);
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+
+    // rt=c 分块格式：字节长度行 + JSON 数组行
+    if (/^\d+$/.test(line) && i + 1 < lines.length) {
+      const nextLine = lines[i + 1].trim();
+      if (nextLine.startsWith('[')) {
+        try {
+          chunks.push(JSON.parse(nextLine));
+          i += 1;
+          continue;
+        } catch {
+          // 继续尝试其他解析方式
+        }
+      }
+    }
+
+    if (line.startsWith('[')) {
+      try {
+        chunks.push(JSON.parse(line));
+      } catch {
+        // 忽略非完整 JSON 行
+      }
+    }
+  }
+
+  return chunks;
+}
+
+function findWrbFrame(node, rpcId) {
+  if (!Array.isArray(node)) return null;
+  if (node[0] === 'wrb.fr' && node[1] === rpcId) {
+    return node;
+  }
+  for (const child of node) {
+    if (Array.isArray(child)) {
+      const found = findWrbFrame(child, rpcId);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+/**
+ * 解码 Google batchexecute `rt=c` 响应流并提取指定 rpcId 的结果
+ * @param {string} rawText
+ * @param {string} rpcId
+ * @returns {unknown}
+ */
+export function decodeBatchExecuteResponse(rawText, rpcId) {
+  const chunks = collectJsonChunks(rawText);
+  if (chunks.length === 0) {
+    throw new NotebookLMError(
+      'PARSE_ERROR',
+      `NotebookLM 响应格式异常（RPC ${rpcId} 未返回有效 JSON 分块）`
+    );
+  }
+
+  let targetFrame = null;
+  for (const chunk of chunks) {
+    const frame = findWrbFrame(chunk, rpcId);
+    if (frame) {
+      targetFrame = frame;
+      break;
+    }
+  }
+
+  if (!targetFrame) {
+    throw new NotebookLMError(
+      'RPC_ERROR',
+      `NotebookLM 未返回预期 RPC (${rpcId}) 帧，可能 RPC ID 已变更`,
+      { rpcId }
+    );
+  }
+
+  const errorBlock = targetFrame[5];
+  const payloadRaw = targetFrame[2];
+
+  if (payloadRaw === null || payloadRaw === undefined) {
+    const statusCode = Array.isArray(errorBlock) ? errorBlock[0] : errorBlock;
+    if (statusCode === 16 || statusCode === 401 || statusCode === 403) {
+      throw new NotebookLMError(
+        'AUTH_REQUIRED',
+        'NotebookLM 登录会话已失效，请重新登录 Google 账号',
+        { rpcId, statusCode }
+      );
+    }
+    throw new NotebookLMError(
+      'RPC_ERROR',
+      `NotebookLM RPC (${rpcId}) 执行失败（状态码：${JSON.stringify(errorBlock)}）`,
+      { rpcId, errorBlock }
+    );
+  }
+
+  if (typeof payloadRaw === 'string') {
+    try {
+      return JSON.parse(payloadRaw);
+    } catch (err) {
+      throw new NotebookLMError(
+        'PARSE_ERROR',
+        `解析 NotebookLM RPC (${rpcId}) 内层 JSON 失败：${err.message}`
+      );
+    }
+  }
+
+  return payloadRaw;
+}
+
+/**
+ * 执行一次 NotebookLM batchexecute RPC 调用（400/401/403 或凭证失效自动刷新重试一次）
+ * @param {string} rpcId
+ * @param {unknown[]} params
+ * @param {{ accountIndex?: number, sourcePath?: string, fetchFn?: typeof fetch }} [options]
+ */
+export async function callRpc(
+  rpcId,
+  params,
+  { accountIndex = 0, sourcePath = '/', fetchFn = fetch } = {}
+) {
+  const idx = normalizeAccountIndex(accountIndex);
+  let tokens = await fetchSessionTokens(idx, { fetchFn });
+  let retried = false;
+
+  while (true) {
+    const qs = new URLSearchParams({
+      rpcids: rpcId,
+      'source-path': sourcePath,
+      'f.sid': tokens.sessionId,
+      hl: DEFAULT_HL,
+      rt: 'c',
+    });
+    if (tokens.buildLabel) {
+      qs.set('bl', tokens.buildLabel);
+    }
+    if (idx > 0) {
+      qs.set('authuser', String(idx));
+    }
+
+    const endpoint = `${tokens.origin}${BATCHEXECUTE_PATH}?${qs.toString()}`;
+    const body = encodeBatchExecuteBody(rpcId, params, tokens.csrfToken);
+
+    const resp = await fetchWithTimeout(
+      fetchFn,
+      endpoint,
+      {
+        method: 'POST',
+        credentials: 'include',
+        redirect: 'follow',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+          Accept: '*/*',
+        },
+        body,
+      },
+      25000,
+      'NotebookLM 请求超时，请检查网络连接后重试'
+    );
+
+    if (isGoogleLoginUrl(resp.url)) {
+      clearTokenCache(idx);
+      throw new NotebookLMError(
+        'AUTH_REQUIRED',
+        `Google 账号槽位 #${idx} 登录已失效，请重新登录`
+      );
+    }
+
+    if ((resp.status === 400 || resp.status === 401 || resp.status === 403) && !retried) {
+      retried = true;
+      clearTokenCache(idx);
+      tokens = await fetchSessionTokens(idx, { forceRefresh: true, fetchFn });
+      continue;
+    }
+
+    if (!resp.ok) {
+      throw new NotebookLMError(
+        'RPC_ERROR',
+        `NotebookLM 接口请求失败（HTTP ${resp.status}，RPC ${rpcId}）`,
+        { status: resp.status, rpcId }
+      );
+    }
+
+    const rawText = await resp.text();
+    try {
+      const data = decodeBatchExecuteResponse(rawText, rpcId);
+      return { data, tokens };
+    } catch (err) {
+      if (err instanceof NotebookLMError && err.code === 'AUTH_REQUIRED' && !retried) {
+        retried = true;
+        clearTokenCache(idx);
+        tokens = await fetchSessionTokens(idx, { forceRefresh: true, fetchFn });
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+/**
+ * 获取当前账号下的全部笔记本列表
+ * @param {number} [accountIndex]
+ * @param {{ forceRefresh?: boolean, fetchFn?: typeof fetch }} [options]
+ */
+export async function listNotebooks(
+  accountIndex = 0,
+  { forceRefresh = false, fetchFn = fetch } = {}
+) {
+  const idx = normalizeAccountIndex(accountIndex);
+  if (forceRefresh) {
+    clearTokenCache(idx);
+  }
+
+  const { data, tokens } = await callRpc(
+    RPC_IDS.LIST_NOTEBOOKS,
+    buildListNotebooksParams(),
+    { accountIndex: idx, sourcePath: '/', fetchFn }
+  );
+
+  const rows = Array.isArray(data?.[0]) ? data[0] : [];
+  const notebooks = rows
+    .filter((row) => Array.isArray(row) && typeof row[2] === 'string' && row[2].length > 0)
+    .map((row) => ({
+      id: row[2],
+      title: typeof row[0] === 'string' && row[0].trim() ? row[0].trim() : '未命名笔记本',
+      emoji: typeof row[3] === 'string' && row[3] ? row[3] : '📓',
+      sourceCount: Array.isArray(row[1]) ? row[1].length : 0,
+    }));
+
+  return {
+    notebooks,
+    accountIndex: idx,
+    accountEmail: tokens.accountEmail,
+    origin: tokens.origin,
+  };
+}
+
+/**
+ * 新建 NotebookLM 笔记本
+ * @param {string} title
+ * @param {number} [accountIndex]
+ * @param {{ fetchFn?: typeof fetch }} [options]
+ */
+export async function createNotebook(title, accountIndex = 0, { fetchFn = fetch } = {}) {
+  const idx = normalizeAccountIndex(accountIndex);
+  const cleanTitle = String(title || '').trim() || 'B站视频笔记';
+
+  const { data, tokens } = await callRpc(
+    RPC_IDS.CREATE_NOTEBOOK,
+    buildCreateNotebookParams(cleanTitle),
+    { accountIndex: idx, sourcePath: '/', fetchFn }
+  );
+
+  const notebookId = typeof data?.[2] === 'string' ? data[2] : null;
+  if (!notebookId) {
+    throw new NotebookLMError(
+      'RPC_ERROR',
+      '新建笔记本失败：响应中未返回有效的笔记本 ID（可能 CREATE_NOTEBOOK 结构已变化）'
+    );
+  }
+
+  return {
+    id: notebookId,
+    title: cleanTitle,
+    origin: tokens.origin,
+    url: buildNotebookDirectUrl(tokens.origin, idx, notebookId),
+  };
+}
+
+/**
+ * 向指定笔记本添加粘贴文本来源
+ * @param {string} notebookId
+ * @param {string} sourceTitle
+ * @param {string} content
+ * @param {number} [accountIndex]
+ * @param {{ fetchFn?: typeof fetch }} [options]
+ */
+export async function addTextSource(
+  notebookId,
+  sourceTitle,
+  content,
+  accountIndex = 0,
+  { fetchFn = fetch } = {}
+) {
+  const idx = normalizeAccountIndex(accountIndex);
+  if (!notebookId) {
+    throw new NotebookLMError('RPC_ERROR', '缺少目标笔记本 ID');
+  }
+
+  const cleanTitle = String(sourceTitle || '').trim() || 'B站视频字幕';
+  const cleanContent = String(content || '').trim();
+  if (!cleanContent) {
+    throw new NotebookLMError('RPC_ERROR', '待写入的来源正文为空');
+  }
+
+  const { tokens } = await callRpc(
+    RPC_IDS.ADD_SOURCE,
+    buildAddTextSourceParams(notebookId, cleanTitle, cleanContent),
+    {
+      accountIndex: idx,
+      sourcePath: `/notebook/${notebookId}`,
+      fetchFn,
+    }
+  );
+
+  return {
+    notebookId,
+    sourceTitle: cleanTitle,
+    origin: tokens.origin,
+    url: buildNotebookDirectUrl(tokens.origin, idx, notebookId),
+  };
+}

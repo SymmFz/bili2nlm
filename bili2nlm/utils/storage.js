@@ -1,0 +1,97 @@
+/**
+ * Bili2NLM 用户偏好存储与多账号 URL 构建模块
+ */
+
+const ext = globalThis.browser ?? globalThis.chrome;
+
+export const STORAGE_KEY = 'bili2nlm_settings';
+
+export const DEFAULT_SETTINGS = Object.freeze({
+  includeTimestamps: true,
+  googleAccountIndex: 0,
+  defaultTargetMode: 'existing',
+});
+
+/**
+ * 将账号槽位索引规范化为 0..9 整数
+ * @param {unknown} value
+ * @returns {number}
+ */
+export function normalizeAccountIndex(value) {
+  const num = Number.parseInt(String(value ?? 0), 10);
+  if (!Number.isFinite(num) || num < 0) return 0;
+  if (num > 9) return 9;
+  return num;
+}
+
+/**
+ * 规范化设置对象
+ * @param {Record<string, unknown>} raw
+ */
+export function normalizeSettings(raw = {}) {
+  return {
+    includeTimestamps:
+      typeof raw.includeTimestamps === 'boolean'
+        ? raw.includeTimestamps
+        : DEFAULT_SETTINGS.includeTimestamps,
+    googleAccountIndex: normalizeAccountIndex(raw.googleAccountIndex),
+    defaultTargetMode:
+      raw.defaultTargetMode === 'new' ? 'new' : DEFAULT_SETTINGS.defaultTargetMode,
+  };
+}
+
+/**
+ * 读取当前持久化设置
+ * @returns {Promise<{includeTimestamps: boolean, googleAccountIndex: number, defaultTargetMode: string}>}
+ */
+export async function getSettings() {
+  if (!ext?.storage?.local) {
+    return { ...DEFAULT_SETTINGS };
+  }
+  const result = await ext.storage.local.get(STORAGE_KEY);
+  return normalizeSettings(result?.[STORAGE_KEY] || {});
+}
+
+/**
+ * 保存并合并设置
+ * @param {Partial<typeof DEFAULT_SETTINGS>} partial
+ * @returns {Promise<typeof DEFAULT_SETTINGS>}
+ */
+export async function saveSettings(partial) {
+  const current = await getSettings();
+  const next = normalizeSettings({ ...current, ...partial });
+  if (ext?.storage?.local) {
+    await ext.storage.local.set({ [STORAGE_KEY]: next });
+  }
+  return next;
+}
+
+/**
+ * 根据账号槽位构建 NotebookLM 首页 URL
+ * 槽位 0 -> `${origin}/`
+ * 槽位 N -> `${origin}/?authuser=${N}`
+ * @param {string} origin
+ * @param {number} accountIndex
+ * @returns {string}
+ */
+export function buildNotebookHomeUrl(origin, accountIndex = 0) {
+  const cleanOrigin = origin.replace(/\/+$/, '');
+  const idx = normalizeAccountIndex(accountIndex);
+  return idx > 0 ? `${cleanOrigin}/?authuser=${idx}` : `${cleanOrigin}/`;
+}
+
+/**
+ * 根据账号槽位和笔记本 ID 构建直达 URL
+ * @param {string} origin
+ * @param {number} accountIndex
+ * @param {string} notebookId
+ * @returns {string}
+ */
+export function buildNotebookDirectUrl(origin, accountIndex = 0, notebookId) {
+  const cleanOrigin = origin.replace(/\/+$/, '');
+  const idx = normalizeAccountIndex(accountIndex);
+  const safeId = encodeURIComponent(String(notebookId || ''));
+  return idx > 0
+    ? `${cleanOrigin}/notebook/${safeId}?authuser=${idx}`
+    : `${cleanOrigin}/notebook/${safeId}`;
+}

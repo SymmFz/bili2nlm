@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bili2NLM 偏好设置</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="popup-container">
+      <header class="header">
+        <img src="../icons/icon-48.png" alt="Bili2NLM" class="logo" />
+        <div>
+          <h1 class="title">Bili2NLM 设置</h1>
+          <p class="subtitle">B 站字幕一键导入 Google NotebookLM</p>
+        </div>
+      </header>
+
+      <section id="permission-banner" class="permission-banner hidden">
+        <p class="perm-text">扩展尚未获得 B 站或 NotebookLM 站点访问权限，可能影响提取与导入。</p>
+        <button id="grant-perm-btn" type="button" class="perm-btn">立即授权站点权限</button>
+      </section>
+
+      <section class="card">
+        <label class="toggle-row" for="include-timestamps">
+          <div class="toggle-info">
+            <span class="label-title">保留字幕时间戳</span>
+            <span class="label-desc">开启输出 [MM:SS] / [HH:MM:SS]，关闭输出纯段落文本</span>
+          </div>
+          <input id="include-timestamps" type="checkbox" class="checkbox" />
+        </label>
+      </section>
+
+      <section class="card">
+        <label class="field-group" for="account-index">
+          <span class="label-title">Google 多账号槽位</span>
+          <span class="label-desc">对应 NotebookLM 登录路径（默认 / 即 u/0）</span>
+          <select id="account-index" class="select">
+            <option value="0">账号 #0（默认 /）</option>
+            <option value="1">账号 #1（/u/1/）</option>
+            <option value="2">账号 #2（/u/2/）</option>
+            <option value="3">账号 #3（/u/3/）</option>
+            <option value="4">账号 #4（/u/4/）</option>
+            <option value="5">账号 #5（/u/5/）</option>
+            <option value="6">账号 #6（/u/6/）</option>
+            <option value="7">账号 #7（/u/7/）</option>
+            <option value="8">账号 #8（/u/8/）</option>
+            <option value="9">账号 #9（/u/9/）</option>
+          </select>
+        </label>
+
+        <label class="field-group" for="default-mode">
+          <span class="label-title">默认导入目标</span>
+          <select id="default-mode" class="select">
+            <option value="existing">导入到已有笔记本</option>
+            <option value="new">新建笔记本并导入</option>
+          </select>
+        </label>
+      </section>
+
+      <footer class="footer">
+        <span id="save-status" class="save-status">已同步保存</span>
+        <a id="open-nlm-link" class="nlm-link" href="https://notebook.google.com/" target="_blank" rel="noopener noreferrer">
+          打开 NotebookLM ↗
+        </a>
+      </footer>
+    </main>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

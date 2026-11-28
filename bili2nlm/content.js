@@ -1,0 +1,1154 @@
+/**
+ * Bili2NLM 页面注入与交互脚本（Content Script）
+ * - 使用 Shadow DOM 隔离样式，在 B 站播放页工具栏注入「导入 NotebookLM」按钮与轻量面板
+ * - 监听 B 站 SPA 路由与分 P 变化，实时同步上下文
+ */
+
+(() => {
+  if (window.__BILI2NLM_INITIALIZED__) return;
+  window.__BILI2NLM_INITIALIZED__ = true;
+
+  const ext = globalThis.browser ?? globalThis.chrome;
+  const HOST_ID = 'bili2nlm-host';
+
+  const state = {
+    currentUrl: location.href,
+    panelOpen: false,
+    notebooksLoaded: false,
+    notebooksLoading: false,
+    notebooks: [],
+    selectedNotebookId: '',
+    searchFilter: '',
+    mode: 'existing', // 'existing' | 'new'
+    includeTimestamps: true,
+    accountIndex: 0,
+    accountEmail: null,
+    notebookHomeUrl: 'https://notebook.google.com/',
+    videoInfo: null,
+    defaultSourceTitle: '',
+    newNotebookTitle: '',
+    statusPhase: 'idle', // 'idle' | 'extracting' | 'no_subtitle' | 'connecting' | 'success' | 'error'
+    statusMessage: '',
+    errorCode: '',
+    needBiliLogin: false,
+    pendingFallback: null, // { sourceTitle, fallbackContent }
+    resultNotebookUrl: '',
+    permissionMissing: false,
+  };
+
+  let hostEl = null;
+  let shadowRoot = null;
+  let ui = null;
+  let mountScheduled = false;
+  let lastCheckedUrl = location.href;
+
+  function sendBgMessage(payload) {
+    return ext.runtime.sendMessage(payload);
+  }
+
+  function parseVideoKey(urlStr) {
+    try {
+      const u = new URL(urlStr);
+      const bv = u.pathname.match(/\/video\/(BV[0-9A-Za-z]+)/i)?.[1] || '';
+      const av = u.pathname.match(/\/video\/av(\d+)/i)?.[1] || '';
+      const p = u.searchParams.get('p') || '1';
+      return `${bv || av}#p=${p}`;
+    } catch {
+      return urlStr;
+    }
+  }
+
+  function getPageTitleFallback() {
+    const h1 = document.querySelector('h1.video-title, .video-info-title h1, h1');
+    const text = h1?.textContent?.trim();
+    if (text) return text;
+    return document.title.replace(/_哔哩哔哩_bilibili$/, '').trim() || 'B站视频';
+  }
+
+  function createSvgIcon(size = 16) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', String(size));
+    svg.setAttribute('height', String(size));
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('aria-hidden', 'true');
+
+    const rect = document.createElementNS(ns, 'rect');
+    rect.setAttribute('x', '4');
+    rect.setAttribute('y', '3');
+    rect.setAttribute('width', '16');
+    rect.setAttribute('height', '18');
+    rect.setAttribute('rx', '3');
+    rect.setAttribute('stroke', 'currentColor');
+    rect.setAttribute('stroke-width', '2');
+
+    const line1 = document.createElementNS(ns, 'path');
+    line1.setAttribute('d', 'M8 8h8M8 12h8M8 16h5');
+    line1.setAttribute('stroke', 'currentColor');
+    line1.setAttribute('stroke-width', '2');
+    line1.setAttribute('stroke-linecap', 'round');
+
+    svg.appendChild(rect);
+    svg.appendChild(line1);
+    return svg;
+  }
+
+  function buildStyles() {
+    const style = document.createElement('style');
+    style.textContent = `
+      :host {
+        display: inline-flex;
+        align-items: center;
+        vertical-align: middle;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+        color: #18191c;
+        line-height: 1.4;
+      }
+      :host(.bili2nlm-floating) {
+        position: fixed;
+        right: 20px;
+        bottom: 24px;
+        z-index: 99998;
+      }
+      *, *::before, *::after {
+        box-sizing: border-box;
+      }
+      .trigger-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 30px;
+        padding: 0 11px;
+        border: 1px solid rgba(251, 114, 153, 0.45);
+        border-radius: 6px;
+        background: linear-gradient(135deg, rgba(251, 114, 153, 0.1), rgba(66, 133, 244, 0.1));
+        color: #18191c;
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: all 0.18s ease;
+        margin-left: 8px;
+      }
+      :host(.bili2nlm-floating) .trigger-btn {
+        margin-left: 0;
+        height: 38px;
+        padding: 0 14px;
+        border-radius: 999px;
+        background: #ffffff;
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+      }
+      .trigger-btn:hover {
+        border-color: #fb7299;
+        color: #fb7299;
+        background: linear-gradient(135deg, rgba(251, 114, 153, 0.16), rgba(66, 133, 244, 0.16));
+      }
+      .trigger-btn.active {
+        border-color: #4285f4;
+        color: #1a73e8;
+      }
+      .trigger-icon {
+        display: inline-flex;
+        color: #fb7299;
+      }
+      .panel {
+        position: fixed;
+        z-index: 2147483640;
+        width: 368px;
+        max-width: calc(100vw - 24px);
+        background: #ffffff;
+        border: 1px solid #e3e5e7;
+        border-radius: 12px;
+        box-shadow: 0 14px 36px rgba(15, 23, 42, 0.18);
+        padding: 14px;
+        display: none;
+        flex-direction: column;
+        gap: 11px;
+        color: #18191c;
+        font-size: 13px;
+      }
+      .panel.open {
+        display: flex;
+      }
+      .panel-header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 8px;
+        border-bottom: 1px solid #f1f2f3;
+        padding-bottom: 9px;
+      }
+      .panel-title-wrap {
+        min-width: 0;
+        flex: 1;
+      }
+      .panel-brand {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 14px;
+        font-weight: 600;
+        color: #18191c;
+      }
+      .account-badge {
+        font-size: 11px;
+        font-weight: 500;
+        color: #1a73e8;
+        background: #e8f0fe;
+        padding: 1px 6px;
+        border-radius: 999px;
+      }
+      .video-subtitle {
+        margin-top: 3px;
+        font-size: 12px;
+        color: #61666d;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .header-actions {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .icon-btn {
+        border: none;
+        background: transparent;
+        color: #61666d;
+        width: 26px;
+        height: 26px;
+        border-radius: 6px;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 14px;
+      }
+      .icon-btn:hover {
+        background: #f1f2f3;
+        color: #18191c;
+      }
+      .tabs {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+        background: #f6f7f8;
+        padding: 3px;
+        border-radius: 8px;
+      }
+      .tab-btn {
+        border: none;
+        background: transparent;
+        padding: 6px 8px;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: 500;
+        color: #61666d;
+        cursor: pointer;
+      }
+      .tab-btn.active {
+        background: #ffffff;
+        color: #18191c;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+      }
+      .section {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .field-label {
+        font-size: 12px;
+        font-weight: 500;
+        color: #4e5359;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .input, .select {
+        width: 100%;
+        height: 34px;
+        padding: 0 10px;
+        border: 1px solid #d9dce0;
+        border-radius: 7px;
+        font-size: 13px;
+        color: #18191c;
+        background: #ffffff;
+        outline: none;
+      }
+      .input:focus, .select:focus {
+        border-color: #4285f4;
+        box-shadow: 0 0 0 2px rgba(66, 133, 244, 0.14);
+      }
+      .options-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 6px 8px;
+        background: #f8f9fa;
+        border-radius: 7px;
+        font-size: 12px;
+      }
+      .checkbox-label {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+        user-select: none;
+        color: #2f3338;
+      }
+      .hint-text {
+        font-size: 11px;
+        color: #797f87;
+      }
+      .primary-btn {
+        width: 100%;
+        height: 36px;
+        border: none;
+        border-radius: 8px;
+        background: linear-gradient(135deg, #fb7299, #4285f4);
+        color: #ffffff;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: opacity 0.15s ease;
+      }
+      .primary-btn:hover:not(:disabled) {
+        opacity: 0.92;
+      }
+      .primary-btn:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+      .secondary-btn {
+        width: 100%;
+        min-height: 34px;
+        padding: 6px 10px;
+        border: 1px solid #4285f4;
+        border-radius: 7px;
+        background: #eef4ff;
+        color: #1a73e8;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .secondary-btn:hover:not(:disabled) {
+        background: #e1ecff;
+      }
+      .status-box {
+        border-radius: 8px;
+        padding: 9px 10px;
+        font-size: 12px;
+        display: none;
+        flex-direction: column;
+        gap: 7px;
+      }
+      .status-box.visible {
+        display: flex;
+      }
+      .status-box.info {
+        background: #eef4ff;
+        border: 1px solid #c6dafc;
+        color: #1967d2;
+      }
+      .status-box.success {
+        background: #e6f4ea;
+        border: 1px solid #b7dfc1;
+        color: #137333;
+      }
+      .status-box.warn {
+        background: #fef7e0;
+        border: 1px solid #f7dc8d;
+        color: #8a5300;
+      }
+      .status-box.error {
+        background: #fce8e6;
+        border: 1px solid #f4c7c3;
+        color: #b3261e;
+      }
+      .status-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+      }
+      .action-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px 10px;
+        border-radius: 6px;
+        background: #137333;
+        color: #ffffff;
+        text-decoration: none;
+        font-weight: 600;
+        font-size: 12px;
+      }
+      .status-box.error .action-link,
+      .status-box.warn .action-link {
+        background: #1a73e8;
+      }
+      .mini-btn {
+        padding: 4px 10px;
+        border-radius: 6px;
+        border: 1px solid currentColor;
+        background: transparent;
+        color: inherit;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .hidden {
+        display: none !important;
+      }
+    `;
+    return style;
+  }
+
+  function createShadowUI() {
+    hostEl = document.createElement('div');
+    hostEl.id = HOST_ID;
+    shadowRoot = hostEl.attachShadow({ mode: 'open' });
+    shadowRoot.appendChild(buildStyles());
+
+    const triggerBtn = document.createElement('button');
+    triggerBtn.type = 'button';
+    triggerBtn.className = 'trigger-btn';
+
+    const iconSpan = document.createElement('span');
+    iconSpan.className = 'trigger-icon';
+    iconSpan.appendChild(createSvgIcon(15));
+
+    const labelSpan = document.createElement('span');
+    labelSpan.textContent = '导入 NotebookLM';
+    triggerBtn.appendChild(iconSpan);
+    triggerBtn.appendChild(labelSpan);
+
+    const panel = document.createElement('div');
+    panel.className = 'panel';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', '导入到 NotebookLM');
+
+    // Header
+    const header = document.createElement('div');
+    header.className = 'panel-header';
+
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'panel-title-wrap';
+
+    const brandRow = document.createElement('div');
+    brandRow.className = 'panel-brand';
+    const brandText = document.createElement('span');
+    brandText.textContent = 'Bili2NLM';
+    const accountBadge = document.createElement('span');
+    accountBadge.className = 'account-badge';
+    accountBadge.textContent = '账号 #0';
+    brandRow.appendChild(brandText);
+    brandRow.appendChild(accountBadge);
+
+    const videoSubtitle = document.createElement('div');
+    videoSubtitle.className = 'video-subtitle';
+    videoSubtitle.textContent = getPageTitleFallback();
+
+    titleWrap.appendChild(brandRow);
+    titleWrap.appendChild(videoSubtitle);
+
+    const headerActions = document.createElement('div');
+    headerActions.className = 'header-actions';
+
+    const refreshBtn = document.createElement('button');
+    refreshBtn.type = 'button';
+    refreshBtn.className = 'icon-btn';
+    refreshBtn.title = '刷新笔记本列表';
+    refreshBtn.textContent = '↻';
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'icon-btn';
+    closeBtn.title = '关闭面板';
+    closeBtn.textContent = '✕';
+
+    headerActions.appendChild(refreshBtn);
+    headerActions.appendChild(closeBtn);
+    header.appendChild(titleWrap);
+    header.appendChild(headerActions);
+
+    // Tabs
+    const tabs = document.createElement('div');
+    tabs.className = 'tabs';
+
+    const tabExisting = document.createElement('button');
+    tabExisting.type = 'button';
+    tabExisting.className = 'tab-btn active';
+    tabExisting.textContent = '已有笔记本';
+
+    const tabNew = document.createElement('button');
+    tabNew.type = 'button';
+    tabNew.className = 'tab-btn';
+    tabNew.textContent = '新建笔记本';
+
+    tabs.appendChild(tabExisting);
+    tabs.appendChild(tabNew);
+
+    // Existing section
+    const existingSection = document.createElement('div');
+    existingSection.className = 'section';
+
+    const existingLabel = document.createElement('div');
+    existingLabel.className = 'field-label';
+    const existingLabelText = document.createElement('span');
+    existingLabelText.textContent = '选择目标笔记本';
+    const notebookCountHint = document.createElement('span');
+    notebookCountHint.className = 'hint-text';
+    existingLabel.appendChild(existingLabelText);
+    existingLabel.appendChild(notebookCountHint);
+
+    const filterInput = document.createElement('input');
+    filterInput.type = 'text';
+    filterInput.className = 'input';
+    filterInput.placeholder = '搜索笔记本名称...';
+
+    const notebookSelect = document.createElement('select');
+    notebookSelect.className = 'select';
+
+    existingSection.appendChild(existingLabel);
+    existingSection.appendChild(filterInput);
+    existingSection.appendChild(notebookSelect);
+
+    // New notebook section
+    const newSection = document.createElement('div');
+    newSection.className = 'section hidden';
+
+    const newLabel = document.createElement('div');
+    newLabel.className = 'field-label';
+    newLabel.textContent = '新笔记本名称（默认当前视频标题）';
+
+    const newTitleInput = document.createElement('input');
+    newTitleInput.type = 'text';
+    newTitleInput.className = 'input';
+    newTitleInput.placeholder = '输入新建笔记本名称';
+
+    newSection.appendChild(newLabel);
+    newSection.appendChild(newTitleInput);
+
+    // Format row
+    const optionsRow = document.createElement('div');
+    optionsRow.className = 'options-row';
+
+    const tsLabel = document.createElement('label');
+    tsLabel.className = 'checkbox-label';
+    const tsCheckbox = document.createElement('input');
+    tsCheckbox.type = 'checkbox';
+    tsCheckbox.checked = true;
+    const tsSpan = document.createElement('span');
+    tsSpan.textContent = '保留时间戳';
+    tsLabel.appendChild(tsCheckbox);
+    tsLabel.appendChild(tsSpan);
+
+    const formatHint = document.createElement('span');
+    formatHint.className = 'hint-text';
+    formatHint.textContent = '[MM:SS] / [HH:MM:SS]';
+
+    optionsRow.appendChild(tsLabel);
+    optionsRow.appendChild(formatHint);
+
+    // Primary import button
+    const importBtn = document.createElement('button');
+    importBtn.type = 'button';
+    importBtn.className = 'primary-btn';
+    importBtn.textContent = '开始导入';
+
+    // Status box
+    const statusBox = document.createElement('div');
+    statusBox.className = 'status-box';
+    const statusText = document.createElement('div');
+    const statusActions = document.createElement('div');
+    statusActions.className = 'status-actions';
+    statusBox.appendChild(statusText);
+    statusBox.appendChild(statusActions);
+
+    panel.appendChild(header);
+    panel.appendChild(tabs);
+    panel.appendChild(existingSection);
+    panel.appendChild(newSection);
+    panel.appendChild(optionsRow);
+    panel.appendChild(importBtn);
+    panel.appendChild(statusBox);
+
+    shadowRoot.appendChild(triggerBtn);
+    shadowRoot.appendChild(panel);
+
+    ui = {
+      triggerBtn,
+      panel,
+      accountBadge,
+      videoSubtitle,
+      refreshBtn,
+      closeBtn,
+      tabExisting,
+      tabNew,
+      existingSection,
+      notebookCountHint,
+      filterInput,
+      notebookSelect,
+      newSection,
+      newTitleInput,
+      tsCheckbox,
+      formatHint,
+      importBtn,
+      statusBox,
+      statusText,
+      statusActions,
+    };
+
+    bindEvents();
+  }
+
+  function positionPanel() {
+    if (!ui || !state.panelOpen) return;
+    const rect = ui.triggerBtn.getBoundingClientRect();
+    const panelWidth = 368;
+    const margin = 12;
+
+    let left = rect.left;
+    if (left + panelWidth > window.innerWidth - margin) {
+      left = Math.max(margin, window.innerWidth - panelWidth - margin);
+    }
+    if (left < margin) left = margin;
+
+    const spaceBelow = window.innerHeight - rect.bottom;
+    ui.panel.style.left = `${Math.round(left)}px`;
+    if (spaceBelow >= 340 || spaceBelow >= rect.top) {
+      ui.panel.style.top = `${Math.round(Math.min(rect.bottom + 8, window.innerHeight - 380))}px`;
+      ui.panel.style.bottom = 'auto';
+    } else {
+      ui.panel.style.top = 'auto';
+      ui.panel.style.bottom = `${Math.round(window.innerHeight - rect.top + 8)}px`;
+    }
+  }
+
+  function renderNotebookOptions() {
+    if (!ui) return;
+    const keyword = state.searchFilter.trim().toLowerCase();
+    const filtered = keyword
+      ? state.notebooks.filter((nb) => nb.title.toLowerCase().includes(keyword))
+      : state.notebooks;
+
+    while (ui.notebookSelect.firstChild) {
+      ui.notebookSelect.removeChild(ui.notebookSelect.firstChild);
+    }
+
+    if (state.notebooksLoading) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = '正在加载笔记本列表...';
+      ui.notebookSelect.appendChild(opt);
+      ui.notebookSelect.disabled = true;
+      ui.notebookCountHint.textContent = '';
+      return;
+    }
+
+    if (filtered.length === 0) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent =
+        state.notebooks.length === 0
+          ? '暂无已有笔记本（可切换「新建笔记本」）'
+          : '无匹配搜索结果的笔记本';
+      ui.notebookSelect.appendChild(opt);
+      ui.notebookSelect.disabled = true;
+      ui.notebookCountHint.textContent = `${state.notebooks.length} 个`;
+      return;
+    }
+
+    ui.notebookSelect.disabled = false;
+    ui.notebookCountHint.textContent = `共 ${state.notebooks.length} 个`;
+
+    let hasSelected = false;
+    for (const nb of filtered) {
+      const opt = document.createElement('option');
+      opt.value = nb.id;
+      opt.textContent = `${nb.emoji} ${nb.title}（${nb.sourceCount} 个来源）`;
+      if (nb.id === state.selectedNotebookId) {
+        opt.selected = true;
+        hasSelected = true;
+      }
+      ui.notebookSelect.appendChild(opt);
+    }
+
+    if (!hasSelected && filtered[0]) {
+      state.selectedNotebookId = filtered[0].id;
+      ui.notebookSelect.value = filtered[0].id;
+    }
+  }
+
+  function renderUI() {
+    if (!ui) return;
+
+    ui.triggerBtn.classList.toggle('active', state.panelOpen);
+    ui.panel.classList.toggle('open', state.panelOpen);
+
+    const emailPart = state.accountEmail ? ` (${state.accountEmail})` : '';
+    ui.accountBadge.textContent = `账号 #${state.accountIndex}${emailPart}`;
+
+    if (state.videoInfo) {
+      const pTag = state.videoInfo.isMultiPart
+        ? ` [P${state.videoInfo.pageNumber}/${state.videoInfo.pages.length}]`
+        : '';
+      ui.videoSubtitle.textContent = `${state.videoInfo.title}${pTag}`;
+    } else {
+      ui.videoSubtitle.textContent = getPageTitleFallback();
+    }
+
+    const isExisting = state.mode === 'existing';
+    ui.tabExisting.classList.toggle('active', isExisting);
+    ui.tabNew.classList.toggle('active', !isExisting);
+    ui.existingSection.classList.toggle('hidden', !isExisting);
+    ui.newSection.classList.toggle('hidden', isExisting);
+
+    ui.tsCheckbox.checked = state.includeTimestamps;
+    ui.formatHint.textContent = state.includeTimestamps
+      ? '[MM:SS] / [HH:MM:SS]'
+      : '纯段落无时间戳';
+
+    if (state.newNotebookTitle && ui.newTitleInput.value !== state.newNotebookTitle) {
+      ui.newTitleInput.value = state.newNotebookTitle;
+    }
+
+    renderNotebookOptions();
+
+    const busy =
+      state.statusPhase === 'extracting' || state.statusPhase === 'connecting';
+    const canSubmitExisting = !isExisting || Boolean(state.selectedNotebookId);
+    ui.importBtn.disabled = busy || !canSubmitExisting;
+    ui.importBtn.textContent = busy ? '处理中...' : '开始导入';
+
+    // Status box
+    while (ui.statusActions.firstChild) {
+      ui.statusActions.removeChild(ui.statusActions.firstChild);
+    }
+
+    ui.statusBox.className = 'status-box';
+    if (state.statusPhase === 'idle') {
+      ui.statusText.textContent = '';
+      return;
+    }
+
+    ui.statusBox.classList.add('visible');
+
+    if (state.statusPhase === 'extracting' || state.statusPhase === 'connecting') {
+      ui.statusBox.classList.add('info');
+      ui.statusText.textContent = state.statusMessage;
+    } else if (state.statusPhase === 'success') {
+      ui.statusBox.classList.add('success');
+      ui.statusText.textContent = state.statusMessage || '导入成功！';
+      if (state.resultNotebookUrl) {
+        const link = document.createElement('a');
+        link.className = 'action-link';
+        link.href = state.resultNotebookUrl;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = '点击直达笔记本';
+        ui.statusActions.appendChild(link);
+      }
+    } else if (state.statusPhase === 'no_subtitle') {
+      ui.statusBox.classList.add('warn');
+      ui.statusText.textContent = state.needBiliLogin
+        ? '未检测到可用字幕（请先登录 B 站以解锁 AI/CC 字幕，或直接导入视频基础信息）。'
+        : '未检测到可用字幕（该视频无 CC 字幕与 AI 字幕）。';
+
+      const fallbackBtn = document.createElement('button');
+      fallbackBtn.type = 'button';
+      fallbackBtn.className = 'secondary-btn';
+      fallbackBtn.textContent = '仅导入视频标题、UP主、简介与分P目录';
+      fallbackBtn.disabled = !canSubmitExisting;
+      fallbackBtn.addEventListener('click', handleFallbackImport);
+      ui.statusActions.appendChild(fallbackBtn);
+    } else if (state.statusPhase === 'error') {
+      ui.statusBox.classList.add('error');
+      ui.statusText.textContent = state.statusMessage || '操作失败，请重试。';
+
+      if (state.errorCode === 'PERMISSION_REQUIRED') {
+        const permBtn = document.createElement('button');
+        permBtn.type = 'button';
+        permBtn.className = 'mini-btn';
+        permBtn.textContent = '打开设置页授权';
+        permBtn.addEventListener('click', () => {
+          sendBgMessage({ action: 'OPEN_OPTIONS' }).catch(() => {});
+        });
+        ui.statusActions.appendChild(permBtn);
+      }
+
+      if (state.errorCode === 'AUTH_REQUIRED') {
+        const loginLink = document.createElement('a');
+        loginLink.className = 'action-link';
+        loginLink.href = state.notebookHomeUrl;
+        loginLink.target = '_blank';
+        loginLink.rel = 'noopener noreferrer';
+        loginLink.textContent = '前往登录 NotebookLM';
+        ui.statusActions.appendChild(loginLink);
+      }
+
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'mini-btn';
+      retryBtn.textContent = '重试';
+      retryBtn.addEventListener('click', () => {
+        if (!state.notebooksLoaded) {
+          loadNotebooks(true);
+        } else {
+          handleImport();
+        }
+      });
+      ui.statusActions.appendChild(retryBtn);
+    }
+  }
+
+  async function initContextData() {
+    const settingsRes = await sendBgMessage({ action: 'GET_SETTINGS' });
+    if (settingsRes?.ok) {
+      state.includeTimestamps = settingsRes.settings.includeTimestamps;
+      state.accountIndex = settingsRes.settings.googleAccountIndex;
+      state.mode = settingsRes.settings.defaultTargetMode || 'existing';
+      state.notebookHomeUrl = settingsRes.notebookHomeUrl;
+      state.permissionMissing = !settingsRes.permissions?.granted;
+    }
+
+    if (!state.videoInfo) {
+      const videoRes = await sendBgMessage({
+        action: 'GET_VIDEO_INFO',
+        url: state.currentUrl,
+      });
+      if (videoRes?.ok && videoRes.video) {
+        state.videoInfo = videoRes.video;
+        state.defaultSourceTitle = videoRes.defaultSourceTitle;
+        state.newNotebookTitle = videoRes.video.title;
+      } else {
+        state.newNotebookTitle = getPageTitleFallback();
+      }
+    }
+    renderUI();
+  }
+
+  async function loadNotebooks(forceRefresh = false) {
+    state.notebooksLoading = true;
+    if (state.statusPhase === 'error') {
+      state.statusPhase = 'idle';
+      state.statusMessage = '';
+    }
+    renderUI();
+
+    const res = await sendBgMessage({
+      action: 'LIST_NOTEBOOKS',
+      forceRefresh,
+    });
+
+    state.notebooksLoading = false;
+    if (!res?.ok) {
+      state.notebooksLoaded = false;
+      state.statusPhase = 'error';
+      state.errorCode = res?.errorCode || 'UNKNOWN_ERROR';
+      state.statusMessage = res?.errorMessage || '连接 NotebookLM 失败';
+      renderUI();
+      return;
+    }
+
+    state.notebooksLoaded = true;
+    state.notebooks = res.notebooks || [];
+    state.accountIndex = res.accountIndex ?? state.accountIndex;
+    state.accountEmail = res.accountEmail || null;
+    state.notebookHomeUrl = res.notebookHomeUrl || state.notebookHomeUrl;
+
+    if (
+      state.notebooks.length > 0 &&
+      !state.notebooks.some((n) => n.id === state.selectedNotebookId)
+    ) {
+      state.selectedNotebookId = state.notebooks[0].id;
+    }
+
+    renderUI();
+  }
+
+  async function uploadContent(sourceTitle, content) {
+    state.statusPhase = 'connecting';
+    state.statusMessage = '正在连接 NotebookLM...';
+    renderUI();
+
+    const targetMode = state.mode;
+    const newNotebookTitle =
+      ui?.newTitleInput?.value?.trim() || state.newNotebookTitle || sourceTitle;
+
+    const uploadRes = await sendBgMessage({
+      action: 'UPLOAD_TO_NOTEBOOKLM',
+      mode: targetMode,
+      notebookId: state.selectedNotebookId,
+      newNotebookTitle,
+      sourceTitle,
+      content,
+    });
+
+    if (!uploadRes?.ok) {
+      state.statusPhase = 'error';
+      state.errorCode = uploadRes?.errorCode || 'RPC_ERROR';
+      state.statusMessage = uploadRes?.errorMessage || '导入 NotebookLM 失败';
+      renderUI();
+      return;
+    }
+
+    if (uploadRes.createdNotebook) {
+      state.notebooks = [
+        {
+          id: uploadRes.createdNotebook.id,
+          title: uploadRes.createdNotebook.title,
+          emoji: '📓',
+          sourceCount: 1,
+        },
+        ...state.notebooks,
+      ];
+      state.selectedNotebookId = uploadRes.createdNotebook.id;
+    }
+
+    state.statusPhase = 'success';
+    state.statusMessage = `导入成功！（来源：${uploadRes.sourceTitle}）`;
+    state.resultNotebookUrl = uploadRes.notebookUrl || '';
+    renderUI();
+  }
+
+  async function handleImport() {
+    if (state.mode === 'existing' && !state.selectedNotebookId) {
+      state.statusPhase = 'error';
+      state.errorCode = 'VALIDATION';
+      state.statusMessage = '请先选择一个目标笔记本，或切换至「新建笔记本」。';
+      renderUI();
+      return;
+    }
+
+    state.statusPhase = 'extracting';
+    state.statusMessage = '正在提取 B 站字幕...';
+    state.pendingFallback = null;
+    state.resultNotebookUrl = '';
+    renderUI();
+
+    const extractRes = await sendBgMessage({
+      action: 'EXTRACT_SUBTITLE',
+      url: state.currentUrl,
+      includeTimestamps: state.includeTimestamps,
+    });
+
+    if (!extractRes?.ok) {
+      state.statusPhase = 'error';
+      state.errorCode = extractRes?.errorCode || 'EXTRACT_ERROR';
+      state.statusMessage = extractRes?.errorMessage || '提取 B 站字幕失败';
+      renderUI();
+      return;
+    }
+
+    if (extractRes.video) {
+      state.videoInfo = extractRes.video;
+      state.defaultSourceTitle = extractRes.sourceTitle;
+    }
+
+    if (!extractRes.hasSubtitle) {
+      state.statusPhase = 'no_subtitle';
+      state.needBiliLogin = Boolean(extractRes.needLogin);
+      state.pendingFallback = {
+        sourceTitle: extractRes.sourceTitle,
+        fallbackContent: extractRes.fallbackContent,
+      };
+      renderUI();
+      return;
+    }
+
+    await uploadContent(extractRes.sourceTitle, extractRes.content);
+  }
+
+  async function handleFallbackImport() {
+    if (!state.pendingFallback) return;
+    await uploadContent(
+      state.pendingFallback.sourceTitle,
+      state.pendingFallback.fallbackContent
+    );
+  }
+
+  function bindEvents() {
+    ui.triggerBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      state.panelOpen = !state.panelOpen;
+      if (state.panelOpen) {
+        positionPanel();
+        renderUI();
+        await initContextData();
+        if (!state.notebooksLoaded && !state.notebooksLoading) {
+          await loadNotebooks(false);
+        }
+      } else {
+        renderUI();
+      }
+    });
+
+    ui.closeBtn.addEventListener('click', () => {
+      state.panelOpen = false;
+      renderUI();
+    });
+
+    ui.refreshBtn.addEventListener('click', async () => {
+      await initContextData();
+      await loadNotebooks(true);
+    });
+
+    ui.tabExisting.addEventListener('click', () => {
+      state.mode = 'existing';
+      renderUI();
+    });
+
+    ui.tabNew.addEventListener('click', () => {
+      state.mode = 'new';
+      if (!state.newNotebookTitle) {
+        state.newNotebookTitle = state.videoInfo?.title || getPageTitleFallback();
+      }
+      renderUI();
+    });
+
+    ui.filterInput.addEventListener('input', (e) => {
+      state.searchFilter = e.target.value;
+      renderNotebookOptions();
+    });
+
+    ui.notebookSelect.addEventListener('change', (e) => {
+      state.selectedNotebookId = e.target.value;
+      renderUI();
+    });
+
+    ui.newTitleInput.addEventListener('input', (e) => {
+      state.newNotebookTitle = e.target.value;
+    });
+
+    ui.tsCheckbox.addEventListener('change', (e) => {
+      state.includeTimestamps = Boolean(e.target.checked);
+      renderUI();
+    });
+
+    ui.importBtn.addEventListener('click', handleImport);
+
+    document.addEventListener('click', (e) => {
+      if (!state.panelOpen) return;
+      const path = e.composedPath();
+      if (!path.includes(hostEl)) {
+        state.panelOpen = false;
+        renderUI();
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && state.panelOpen) {
+        state.panelOpen = false;
+        renderUI();
+      }
+    });
+
+    window.addEventListener('resize', () => {
+      if (state.panelOpen) positionPanel();
+    });
+  }
+
+  function findMountTarget() {
+    const selectors = [
+      '#arc_toolbar_report .video-toolbar-left .video-toolbar-left-main',
+      '#arc_toolbar_report .video-toolbar-left',
+      '#arc_toolbar_report .video-toolbar-right',
+      '.video-toolbar-container .video-toolbar-left',
+      '.video-info-title',
+    ];
+    for (const sel of selectors) {
+      const el = document.querySelector(sel);
+      if (el) return { el, floating: false };
+    }
+    return null;
+  }
+
+  function ensureMounted(allowFloating = false) {
+    if (!location.pathname.startsWith('/video/')) {
+      if (hostEl && hostEl.isConnected) hostEl.remove();
+      return;
+    }
+
+    if (!hostEl) {
+      createShadowUI();
+    }
+
+    const target = findMountTarget();
+    if (target) {
+      hostEl.classList.remove('bili2nlm-floating');
+      if (hostEl.parentElement !== target.el) {
+        target.el.appendChild(hostEl);
+      }
+      return;
+    }
+
+    if (allowFloating && document.body) {
+      hostEl.classList.add('bili2nlm-floating');
+      if (!hostEl.isConnected) {
+        document.body.appendChild(hostEl);
+      }
+    }
+  }
+
+  function scheduleMountCheck(allowFloating = false) {
+    if (mountScheduled) return;
+    mountScheduled = true;
+    requestAnimationFrame(() => {
+      mountScheduled = false;
+      ensureMounted(allowFloating);
+    });
+  }
+
+  function onUrlMaybeChanged() {
+    const nowUrl = location.href;
+    if (nowUrl === lastCheckedUrl) return;
+
+    const prevKey = parseVideoKey(lastCheckedUrl);
+    const nextKey = parseVideoKey(nowUrl);
+    lastCheckedUrl = nowUrl;
+    state.currentUrl = nowUrl;
+
+    if (prevKey !== nextKey) {
+      state.videoInfo = null;
+      state.defaultSourceTitle = '';
+      state.newNotebookTitle = '';
+      state.pendingFallback = null;
+      state.resultNotebookUrl = '';
+      state.statusPhase = 'idle';
+      state.statusMessage = '';
+      if (state.panelOpen) {
+        initContextData();
+      } else {
+        renderUI();
+      }
+    }
+
+    scheduleMountCheck(false);
+  }
+
+  function startSpaObserver() {
+    window.addEventListener('popstate', onUrlMaybeChanged);
+    window.addEventListener('hashchange', onUrlMaybeChanged);
+
+    const observer = new MutationObserver(() => {
+      onUrlMaybeChanged();
+      if (location.pathname.startsWith('/video/') && (!hostEl || !hostEl.isConnected)) {
+        scheduleMountCheck(false);
+      }
+    });
+
+    if (document.body) {
+      observer.observe(document.body, { childList: true, subtree: true });
+    }
+
+    setInterval(onUrlMaybeChanged, 600);
+  }
+
+  // 初始挂载（等待 B 站工具栏渲染，5 秒后仍未找到则启用右下角悬浮胶囊兜底）
+  ensureMounted(false);
+  setTimeout(() => ensureMounted(true), 5000);
+  startSpaObserver();
+})();
