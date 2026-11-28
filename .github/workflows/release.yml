@@ -110,7 +110,7 @@ jobs:
           done
           ls -la "${ASSETS[@]}"
 
-          NOTES="Firefox 商店安装：https://addons.mozilla.org/firefox/addon/fdaa7e6104d84cf9b2b2/"
+          NOTES="Firefox 商店安装：https://addons.mozilla.org/firefox/addon/bili2nlm/"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
