@@ -5,6 +5,11 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      skip_amo:
+        description: 'Skip Mozilla AMO submission (only publish GitHub Release)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -40,23 +45,67 @@ jobs:
       - name: Lint Firefox extension with web-ext
         run: npm run lint
 
-      - name: Build extension packages (.zip and .xpi)
+      - name: Build extension package
+        run: npm run build
+
+      - name: Submit and sign on Mozilla AMO (Listed)
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+          SKIP_AMO: ${{ inputs.skip_amo }}
         run: |
-          npm run build
-          for f in dist/*.zip; do
-            cp "$f" "${f%.zip}.xpi"
-          done
-          ls -la dist/
+          if [ "$SKIP_AMO" = "true" ]; then
+            echo "AMO submission skipped by workflow input."
+            exit 0
+          fi
+          if [ -z "$AMO_JWT_ISSUER" ] || [ -z "$AMO_JWT_SECRET" ]; then
+            echo "::notice::AMO_JWT_ISSUER / AMO_JWT_SECRET not configured; skipping Mozilla AMO submission."
+            exit 0
+          fi
+
+          set +e
+          npx --yes web-ext sign \
+            --source-dir=./bili2nlm \
+            --artifacts-dir=./dist-amo \
+            --channel=listed \
+            --approval-timeout=300000 \
+            --api-key="$AMO_JWT_ISSUER" \
+            --api-secret="$AMO_JWT_SECRET" 2>&1 | tee /tmp/amo-sign.log
+          EXIT_CODE=${PIPESTATUS[0]}
+          set -e
+
+          if [ "$EXIT_CODE" -eq 0 ]; then
+            for f in dist-amo/*.xpi; do
+              if [ -f "$f" ]; then
+                cp "$f" "dist/bili2nlm-${VERSION}-signed.xpi"
+                break
+              fi
+            done
+          elif grep -qiE "approval.*timeout|timeout.*approval" /tmp/amo-sign.log; then
+            echo "::warning::Submitted to Mozilla AMO; waiting for review approval in Developer Hub."
+          else
+            exit "$EXIT_CODE"
+          fi
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          ASSETS=(dist/*.zip)
+          for f in dist/*-signed.xpi; do
+            if [ -f "$f" ]; then
+              ASSETS+=("$f")
+            fi
+          done
+          ls -la "${ASSETS[@]}"
+
+          NOTES="Firefox 商店安装：https://addons.mozilla.org/firefox/addon/fdaa7e6104d84cf9b2b2/"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/*.zip dist/*.xpi --clobber
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
-            gh release create "$TAG" dist/*.zip dist/*.xpi \
+            gh release create "$TAG" "${ASSETS[@]}" \
               --title "$TAG" \
               --target "$GITHUB_SHA" \
+              --notes "$NOTES" \
               --generate-notes
           fi
