@@ -47,6 +47,7 @@
   let shadowRoot = null;
   let ui = null;
   let mountScheduled = false;
+  let positionScheduled = false;
   let lastCheckedUrl = location.href;
   let progressTickTimer = null;
   let progressResetTimer = null;
@@ -419,6 +420,9 @@
         z-index: 2147483640;
         width: 376px;
         max-width: calc(100vw - 24px);
+        max-height: calc(100vh - 24px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
         background: var(--b2n-surface);
         border: 1px solid var(--b2n-border);
         border-radius: 12px;
@@ -941,27 +945,146 @@
     bindEvents();
   }
 
+  function clampNumber(val, min, max) {
+    return Math.min(Math.max(val, min), max);
+  }
+
+  /**
+   * 计算不会溢出屏幕视口的面板坐标与最大高度
+   * @param {{
+   *   triggerRect: { left: number, right: number, top: number, bottom: number },
+   *   panelWidth: number,
+   *   panelHeight: number,
+   *   viewportWidth: number,
+   *   viewportHeight: number,
+   *   margin?: number,
+   *   gap?: number,
+   * }} params
+   */
+  function computePanelPosition({
+    triggerRect,
+    panelWidth,
+    panelHeight,
+    viewportWidth,
+    viewportHeight,
+    margin = 12,
+    gap = 8,
+  }) {
+    const safeVw = Math.max(240, Number(viewportWidth) || 0);
+    const safeVh = Math.max(160, Number(viewportHeight) || 0);
+    const maxViewportWidth = Math.max(200, safeVw - margin * 2);
+    const effectiveWidth = Math.min(Math.max(200, Number(panelWidth) || 376), maxViewportWidth);
+    const maxViewportHeight = Math.max(120, safeVh - margin * 2);
+    const safePanelHeight = Math.max(120, Number(panelHeight) || 320);
+
+    // 水平方向：优先左对齐；若右侧溢出且右对齐在视口内则右对齐；否则严格 clamp
+    let left;
+    if (
+      triggerRect.left >= margin &&
+      triggerRect.left + effectiveWidth <= safeVw - margin
+    ) {
+      left = triggerRect.left;
+    } else if (
+      triggerRect.right - effectiveWidth >= margin &&
+      triggerRect.right <= safeVw - margin
+    ) {
+      left = triggerRect.right - effectiveWidth;
+    } else {
+      left = clampNumber(
+        triggerRect.left,
+        margin,
+        Math.max(margin, safeVw - margin - effectiveWidth)
+      );
+    }
+
+    // 垂直方向：优先下方 -> 上方 -> 空间更大一侧限高 -> 视口内严格 clamp
+    const spaceBelow = safeVh - triggerRect.bottom - gap - margin;
+    const spaceAbove = triggerRect.top - gap - margin;
+    const triggerOffscreen =
+      triggerRect.bottom < margin || triggerRect.top > safeVh - margin;
+
+    let top;
+    let maxHeight;
+    let placement;
+
+    if (triggerOffscreen) {
+      placement = 'clamped';
+      maxHeight = maxViewportHeight;
+      top = margin;
+    } else if (safePanelHeight <= spaceBelow) {
+      placement = 'below';
+      top = triggerRect.bottom + gap;
+      maxHeight = Math.min(maxViewportHeight, Math.max(120, safeVh - margin - top));
+    } else if (safePanelHeight <= spaceAbove) {
+      placement = 'above';
+      maxHeight = Math.min(maxViewportHeight, Math.max(120, spaceAbove));
+      top = triggerRect.top - gap - safePanelHeight;
+    } else if (spaceBelow >= spaceAbove && spaceBelow >= 200) {
+      placement = 'below';
+      top = triggerRect.bottom + gap;
+      maxHeight = Math.min(maxViewportHeight, spaceBelow);
+    } else if (spaceAbove > spaceBelow && spaceAbove >= 200) {
+      placement = 'above';
+      maxHeight = Math.min(maxViewportHeight, spaceAbove);
+      top = triggerRect.top - gap - Math.min(safePanelHeight, maxHeight);
+    } else {
+      placement = 'clamped';
+      maxHeight = maxViewportHeight;
+      const visibleH = Math.min(safePanelHeight, maxHeight);
+      top = clampNumber(
+        triggerRect.bottom + gap,
+        margin,
+        Math.max(margin, safeVh - margin - visibleH)
+      );
+    }
+
+    const finalMaxHeight = Math.round(clampNumber(maxHeight, 120, maxViewportHeight));
+    const renderedHeight = Math.min(safePanelHeight, finalMaxHeight);
+    const finalLeft = Math.round(
+      clampNumber(left, margin, Math.max(margin, safeVw - margin - effectiveWidth))
+    );
+    const finalTop = Math.round(
+      clampNumber(top, margin, Math.max(margin, safeVh - margin - renderedHeight))
+    );
+
+    return {
+      left: finalLeft,
+      top: finalTop,
+      maxHeight: finalMaxHeight,
+      placement,
+    };
+  }
+
   function positionPanel() {
     if (!ui || !state.panelOpen) return;
     const rect = ui.triggerBtn.getBoundingClientRect();
-    const panelWidth = 368;
-    const margin = 12;
+    const prevMaxHeight = ui.panel.style.maxHeight;
+    ui.panel.style.maxHeight = 'none';
+    const panelWidth = ui.panel.offsetWidth || 376;
+    const panelHeight = Math.max(ui.panel.scrollHeight || 0, ui.panel.offsetHeight || 0, 320);
+    ui.panel.style.maxHeight = prevMaxHeight;
 
-    let left = rect.left;
-    if (left + panelWidth > window.innerWidth - margin) {
-      left = Math.max(margin, window.innerWidth - panelWidth - margin);
-    }
-    if (left < margin) left = margin;
+    const pos = computePanelPosition({
+      triggerRect: rect,
+      panelWidth,
+      panelHeight,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+    });
 
-    const spaceBelow = window.innerHeight - rect.bottom;
-    ui.panel.style.left = `${Math.round(left)}px`;
-    if (spaceBelow >= 340 || spaceBelow >= rect.top) {
-      ui.panel.style.top = `${Math.round(Math.min(rect.bottom + 8, window.innerHeight - 380))}px`;
-      ui.panel.style.bottom = 'auto';
-    } else {
-      ui.panel.style.top = 'auto';
-      ui.panel.style.bottom = `${Math.round(window.innerHeight - rect.top + 8)}px`;
-    }
+    ui.panel.style.left = `${pos.left}px`;
+    ui.panel.style.top = `${pos.top}px`;
+    ui.panel.style.bottom = 'auto';
+    ui.panel.style.maxHeight = `${pos.maxHeight}px`;
+  }
+
+  function schedulePositionPanel() {
+    if (!state.panelOpen || positionScheduled) return;
+    positionScheduled = true;
+    requestAnimationFrame(() => {
+      positionScheduled = false;
+      positionPanel();
+    });
   }
 
   function stepAsymptoticProgress(current, cap, factor = 0.08) {
@@ -1151,93 +1274,96 @@
     ui.statusBox.className = 'status-box';
     if (state.statusPhase === 'idle') {
       ui.statusText.textContent = '';
-      return;
+    } else {
+      ui.statusBox.classList.add('visible');
+
+      if (state.statusPhase === 'extracting' || state.statusPhase === 'connecting') {
+        ui.statusBox.classList.add('info');
+        ui.statusText.textContent = state.statusMessage;
+      } else if (state.statusPhase === 'success') {
+        ui.statusBox.classList.add('success');
+        ui.statusText.textContent = state.statusMessage || '导入成功！';
+        if (state.resultNotebookUrl) {
+          const link = document.createElement('a');
+          link.className = 'action-link';
+          link.href = state.resultNotebookUrl;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.textContent = '点击直达笔记本';
+          ui.statusActions.appendChild(link);
+        }
+      } else if (state.statusPhase === 'no_subtitle') {
+        ui.statusBox.classList.add('warn');
+        ui.statusText.textContent = state.needBiliLogin
+          ? '未检测到可用文字字幕（请先登录 B 站解锁字幕，或使用下方免费兜底方案）。'
+          : '未检测到文字字幕（该视频无 CC/AI 字幕，可使用下方免费兜底方案）。';
+
+        const audioBtn = document.createElement('button');
+        audioBtn.type = 'button';
+        audioBtn.className = 'secondary-btn';
+        audioBtn.textContent = '上传视频音频由 NotebookLM 自动转写（免费）';
+        audioBtn.disabled = !canSubmitExisting;
+        audioBtn.addEventListener('click', handleAudioFallbackImport);
+        ui.statusActions.appendChild(audioBtn);
+
+        const fallbackBtn = document.createElement('button');
+        fallbackBtn.type = 'button';
+        fallbackBtn.className = 'secondary-btn';
+        fallbackBtn.textContent = state.pendingFallback?.aiSummaryAvailable
+          ? '仅导入视频信息与官方 AI 总结'
+          : '仅导入视频标题、UP主、简介与分P目录';
+        fallbackBtn.disabled = !canSubmitExisting;
+        fallbackBtn.addEventListener('click', handleFallbackImport);
+        ui.statusActions.appendChild(fallbackBtn);
+      } else if (state.statusPhase === 'error') {
+        ui.statusBox.classList.add('error');
+        ui.statusText.textContent = state.statusMessage || '操作失败，请重试。';
+
+        const needSettingsAction =
+          state.errorCode === 'PERMISSION_REQUIRED' ||
+          state.errorCode === 'CONFIG_REQUIRED' ||
+          state.errorCode === 'PERMISSION_DENIED' ||
+          (state.errorCode === 'AUTH_REQUIRED' && state.apiMode === 'official');
+
+        if (needSettingsAction) {
+          const permBtn = document.createElement('button');
+          permBtn.type = 'button';
+          permBtn.className = 'mini-btn';
+          permBtn.textContent =
+            state.errorCode === 'PERMISSION_REQUIRED' ? '打开设置页授权' : '打开设置页配置/授权';
+          permBtn.addEventListener('click', () => {
+            sendBgMessage({ action: 'OPEN_OPTIONS' }).catch(() => {});
+          });
+          ui.statusActions.appendChild(permBtn);
+        }
+
+        if (state.errorCode === 'AUTH_REQUIRED' && state.apiMode !== 'official') {
+          const loginLink = document.createElement('a');
+          loginLink.className = 'action-link';
+          loginLink.href = state.notebookHomeUrl;
+          loginLink.target = '_blank';
+          loginLink.rel = 'noopener noreferrer';
+          loginLink.textContent = '前往登录 NotebookLM';
+          ui.statusActions.appendChild(loginLink);
+        }
+
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'mini-btn';
+        retryBtn.textContent = '重试';
+        retryBtn.addEventListener('click', () => {
+          if (!state.notebooksLoaded) {
+            loadNotebooks(true);
+          } else {
+            handleImport();
+          }
+        });
+        ui.statusActions.appendChild(retryBtn);
+      }
     }
 
-    ui.statusBox.classList.add('visible');
-
-    if (state.statusPhase === 'extracting' || state.statusPhase === 'connecting') {
-      ui.statusBox.classList.add('info');
-      ui.statusText.textContent = state.statusMessage;
-    } else if (state.statusPhase === 'success') {
-      ui.statusBox.classList.add('success');
-      ui.statusText.textContent = state.statusMessage || '导入成功！';
-      if (state.resultNotebookUrl) {
-        const link = document.createElement('a');
-        link.className = 'action-link';
-        link.href = state.resultNotebookUrl;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        link.textContent = '点击直达笔记本';
-        ui.statusActions.appendChild(link);
-      }
-    } else if (state.statusPhase === 'no_subtitle') {
-      ui.statusBox.classList.add('warn');
-      ui.statusText.textContent = state.needBiliLogin
-        ? '未检测到可用文字字幕（请先登录 B 站解锁字幕，或使用下方免费兜底方案）。'
-        : '未检测到文字字幕（该视频无 CC/AI 字幕，可使用下方免费兜底方案）。';
-
-      const audioBtn = document.createElement('button');
-      audioBtn.type = 'button';
-      audioBtn.className = 'secondary-btn';
-      audioBtn.textContent = '上传视频音频由 NotebookLM 自动转写（免费）';
-      audioBtn.disabled = !canSubmitExisting;
-      audioBtn.addEventListener('click', handleAudioFallbackImport);
-      ui.statusActions.appendChild(audioBtn);
-
-      const fallbackBtn = document.createElement('button');
-      fallbackBtn.type = 'button';
-      fallbackBtn.className = 'secondary-btn';
-      fallbackBtn.textContent = state.pendingFallback?.aiSummaryAvailable
-        ? '仅导入视频信息与官方 AI 总结'
-        : '仅导入视频标题、UP主、简介与分P目录';
-      fallbackBtn.disabled = !canSubmitExisting;
-      fallbackBtn.addEventListener('click', handleFallbackImport);
-      ui.statusActions.appendChild(fallbackBtn);
-    } else if (state.statusPhase === 'error') {
-      ui.statusBox.classList.add('error');
-      ui.statusText.textContent = state.statusMessage || '操作失败，请重试。';
-
-      const needSettingsAction =
-        state.errorCode === 'PERMISSION_REQUIRED' ||
-        state.errorCode === 'CONFIG_REQUIRED' ||
-        state.errorCode === 'PERMISSION_DENIED' ||
-        (state.errorCode === 'AUTH_REQUIRED' && state.apiMode === 'official');
-
-      if (needSettingsAction) {
-        const permBtn = document.createElement('button');
-        permBtn.type = 'button';
-        permBtn.className = 'mini-btn';
-        permBtn.textContent =
-          state.errorCode === 'PERMISSION_REQUIRED' ? '打开设置页授权' : '打开设置页配置/授权';
-        permBtn.addEventListener('click', () => {
-          sendBgMessage({ action: 'OPEN_OPTIONS' }).catch(() => {});
-        });
-        ui.statusActions.appendChild(permBtn);
-      }
-
-      if (state.errorCode === 'AUTH_REQUIRED' && state.apiMode !== 'official') {
-        const loginLink = document.createElement('a');
-        loginLink.className = 'action-link';
-        loginLink.href = state.notebookHomeUrl;
-        loginLink.target = '_blank';
-        loginLink.rel = 'noopener noreferrer';
-        loginLink.textContent = '前往登录 NotebookLM';
-        ui.statusActions.appendChild(loginLink);
-      }
-
-      const retryBtn = document.createElement('button');
-      retryBtn.type = 'button';
-      retryBtn.className = 'mini-btn';
-      retryBtn.textContent = '重试';
-      retryBtn.addEventListener('click', () => {
-        if (!state.notebooksLoaded) {
-          loadNotebooks(true);
-        } else {
-          handleImport();
-        }
-      });
-      ui.statusActions.appendChild(retryBtn);
+    if (state.panelOpen) {
+      schedulePositionPanel();
     }
   }
 
@@ -1519,8 +1645,8 @@
       e.stopPropagation();
       state.panelOpen = !state.panelOpen;
       if (state.panelOpen) {
-        positionPanel();
         renderUI();
+        positionPanel();
         await initContextData();
         if (!state.notebooksLoaded && !state.notebooksLoading) {
           await loadNotebooks(false);
@@ -1595,9 +1721,8 @@
       }
     });
 
-    window.addEventListener('resize', () => {
-      if (state.panelOpen) positionPanel();
-    });
+    window.addEventListener('resize', schedulePositionPanel);
+    window.addEventListener('scroll', schedulePositionPanel, { passive: true });
   }
 
   function findMountTarget() {
@@ -1738,6 +1863,7 @@
   if (globalThis.__BILI2NLM_TEST_ENV__ === true) {
     globalThis.__BILI2NLM_TEST_HOOKS__ = {
       stepAsymptoticProgress,
+      computePanelPosition,
     };
   }
 
