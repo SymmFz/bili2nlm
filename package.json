@@ -1,6 +1,6 @@
 {
   "name": "bili2nlm",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "private": true,
   "type": "module",
   "description": "Firefox MV3 extension to import Bilibili subtitles and AI summaries into Google NotebookLM",
