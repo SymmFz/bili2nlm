@@ -39,6 +39,8 @@
     pendingFallback: null, // { sourceTitle, fallbackContent }
     resultNotebookUrl: '',
     permissionMissing: false,
+    progress: 0,
+    progressMode: 'idle', // 'idle' | 'progress' | 'success' | 'error'
   };
 
   let hostEl = null;
@@ -46,6 +48,8 @@
   let ui = null;
   let mountScheduled = false;
   let lastCheckedUrl = location.href;
+  let progressTickTimer = null;
+  let progressResetTimer = null;
 
   function sendBgMessage(payload) {
     return ext.runtime.sendMessage(payload);
@@ -198,6 +202,15 @@
         --b2n-error-border: #f4c7c3;
         --b2n-error-text: #b3261e;
 
+        --b2n-prog-fill-start: rgba(52, 168, 83, 0.18);
+        --b2n-prog-fill-end: rgba(30, 142, 62, 0.36);
+        --b2n-prog-border: rgba(30, 142, 62, 0.58);
+        --b2n-prog-text: #137333;
+        --b2n-prog-ring: #1e8e3e;
+        --b2n-prog-ring-track: rgba(30, 142, 62, 0.18);
+        --b2n-prog-err: #d93025;
+        --b2n-prog-err-fill: rgba(217, 48, 37, 0.18);
+
         display: inline-flex;
         align-items: center;
         vertical-align: middle;
@@ -249,6 +262,15 @@
         --b2n-error-bg: rgba(242, 139, 130, 0.14);
         --b2n-error-border: rgba(242, 139, 130, 0.34);
         --b2n-error-text: #f28b82;
+
+        --b2n-prog-fill-start: rgba(129, 201, 149, 0.16);
+        --b2n-prog-fill-end: rgba(76, 175, 80, 0.38);
+        --b2n-prog-border: rgba(129, 201, 149, 0.58);
+        --b2n-prog-text: #81c995;
+        --b2n-prog-ring: #81c995;
+        --b2n-prog-ring-track: rgba(129, 201, 149, 0.22);
+        --b2n-prog-err: #f28b82;
+        --b2n-prog-err-fill: rgba(242, 139, 130, 0.20);
       }
       :host(.bili2nlm-floating) {
         position: fixed;
@@ -260,6 +282,10 @@
         box-sizing: border-box;
       }
       .trigger-btn {
+        position: relative;
+        overflow: hidden;
+        isolation: isolate;
+        --b2n-progress: 0;
         display: inline-flex;
         align-items: center;
         gap: 6px;
@@ -293,7 +319,17 @@
         border-color: var(--b2n-btn-active-border);
         color: var(--b2n-btn-active-text);
       }
+      .trigger-btn.is-progress,
+      .trigger-btn.is-done {
+        border-color: var(--b2n-prog-border);
+        color: var(--b2n-prog-text);
+      }
+      .trigger-btn.is-error {
+        border-color: var(--b2n-prog-err);
+        color: var(--b2n-prog-err);
+      }
       .trigger-btn.compact {
+        overflow: visible;
         width: 30px;
         height: 30px;
         padding: 0;
@@ -307,8 +343,72 @@
         padding: 0;
         border-radius: 50%;
       }
-      .trigger-btn.compact .trigger-label {
+      .trigger-btn.compact.is-progress,
+      .trigger-btn.compact.is-done,
+      .trigger-btn.compact.is-error {
+        border-color: transparent;
+      }
+      .trigger-btn.compact .trigger-label,
+      .trigger-btn.compact .trigger-progress-fill {
         display: none;
+      }
+      .trigger-progress-fill {
+        position: absolute;
+        inset: 0;
+        z-index: 0;
+        pointer-events: none;
+        background: linear-gradient(90deg, var(--b2n-prog-fill-start), var(--b2n-prog-fill-end));
+        transform-origin: left center;
+        transform: scaleX(calc(var(--b2n-progress, 0) / 100));
+        opacity: 0;
+        transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.32s ease;
+      }
+      .trigger-btn.is-progress .trigger-progress-fill,
+      .trigger-btn.is-done .trigger-progress-fill {
+        opacity: 1;
+      }
+      .trigger-btn.is-error .trigger-progress-fill {
+        opacity: 1;
+        background: var(--b2n-prog-err-fill);
+      }
+      .trigger-progress-ring {
+        display: none;
+        position: absolute;
+        inset: -1px;
+        width: calc(100% + 2px);
+        height: calc(100% + 2px);
+        pointer-events: none;
+        transform: rotate(-90deg);
+        opacity: 0;
+        transition: opacity 0.28s ease;
+      }
+      .trigger-btn.compact.is-progress .trigger-progress-ring,
+      .trigger-btn.compact.is-done .trigger-progress-ring,
+      .trigger-btn.compact.is-error .trigger-progress-ring {
+        display: block;
+        opacity: 1;
+      }
+      .ring-track {
+        fill: none;
+        stroke: var(--b2n-prog-ring-track);
+        stroke-width: 2.6;
+      }
+      .ring-arc {
+        fill: none;
+        stroke: var(--b2n-prog-ring);
+        stroke-width: 2.6;
+        stroke-linecap: round;
+        stroke-dasharray: 97.389;
+        stroke-dashoffset: calc(97.389 * (1 - var(--b2n-progress, 0) / 100));
+        transition: stroke-dashoffset 0.28s cubic-bezier(0.22, 1, 0.36, 1), stroke 0.2s ease;
+      }
+      .trigger-btn.is-error .ring-arc {
+        stroke: var(--b2n-prog-err);
+      }
+      .trigger-icon,
+      .trigger-label {
+        position: relative;
+        z-index: 1;
       }
       .trigger-icon {
         display: inline-flex;
@@ -597,6 +697,31 @@
     triggerBtn.title = '导入 NotebookLM';
     triggerBtn.setAttribute('aria-label', '导入 NotebookLM');
 
+    const progressFill = document.createElement('span');
+    progressFill.className = 'trigger-progress-fill';
+    progressFill.setAttribute('aria-hidden', 'true');
+
+    const ringNs = 'http://www.w3.org/2000/svg';
+    const progressRing = document.createElementNS(ringNs, 'svg');
+    progressRing.setAttribute('class', 'trigger-progress-ring');
+    progressRing.setAttribute('viewBox', '0 0 36 36');
+    progressRing.setAttribute('aria-hidden', 'true');
+
+    const ringTrack = document.createElementNS(ringNs, 'circle');
+    ringTrack.setAttribute('class', 'ring-track');
+    ringTrack.setAttribute('cx', '18');
+    ringTrack.setAttribute('cy', '18');
+    ringTrack.setAttribute('r', '15.5');
+
+    const ringArc = document.createElementNS(ringNs, 'circle');
+    ringArc.setAttribute('class', 'ring-arc');
+    ringArc.setAttribute('cx', '18');
+    ringArc.setAttribute('cy', '18');
+    ringArc.setAttribute('r', '15.5');
+
+    progressRing.appendChild(ringTrack);
+    progressRing.appendChild(ringArc);
+
     const iconSpan = document.createElement('span');
     iconSpan.className = 'trigger-icon';
     iconSpan.appendChild(createSvgIcon(15));
@@ -604,6 +729,8 @@
     const labelSpan = document.createElement('span');
     labelSpan.className = 'trigger-label';
     labelSpan.textContent = '导入 NotebookLM';
+    triggerBtn.appendChild(progressFill);
+    triggerBtn.appendChild(progressRing);
     triggerBtn.appendChild(iconSpan);
     triggerBtn.appendChild(labelSpan);
 
@@ -835,6 +962,79 @@
       ui.panel.style.top = 'auto';
       ui.panel.style.bottom = `${Math.round(window.innerHeight - rect.top + 8)}px`;
     }
+  }
+
+  function stepAsymptoticProgress(current, cap, factor = 0.08) {
+    const safeCap = Math.max(0, Math.min(100, Number(cap) || 0));
+    const safeCurrent = Math.max(0, Math.min(safeCap, Number(current) || 0));
+    if (safeCurrent >= safeCap) return safeCap;
+    const step = Math.max(0.5, (safeCap - safeCurrent) * factor);
+    return Math.min(safeCap, safeCurrent + step);
+  }
+
+  function clearProgressTimers() {
+    if (progressTickTimer) {
+      clearInterval(progressTickTimer);
+      progressTickTimer = null;
+    }
+    if (progressResetTimer) {
+      clearTimeout(progressResetTimer);
+      progressResetTimer = null;
+    }
+  }
+
+  function applyProgressVisual(percent, mode) {
+    const clamped = Math.max(0, Math.min(100, Number(percent) || 0));
+    state.progress = clamped;
+    state.progressMode = mode;
+    if (!ui?.triggerBtn) return;
+
+    ui.triggerBtn.style.setProperty('--b2n-progress', clamped.toFixed(2));
+    ui.triggerBtn.classList.toggle('is-progress', mode === 'progress');
+    ui.triggerBtn.classList.toggle('is-done', mode === 'success');
+    ui.triggerBtn.classList.toggle('is-error', mode === 'error');
+  }
+
+  function startProgressPhase(initialPercent, capPercent, { factor = 0.08, intervalMs = 240 } = {}) {
+    clearProgressTimers();
+    const startVal = Math.max(state.progress, initialPercent);
+    applyProgressVisual(startVal, 'progress');
+
+    progressTickTimer = setInterval(() => {
+      if (state.progressMode !== 'progress') {
+        clearInterval(progressTickTimer);
+        progressTickTimer = null;
+        return;
+      }
+      const next = stepAsymptoticProgress(state.progress, capPercent, factor);
+      applyProgressVisual(next, 'progress');
+      if (next >= capPercent) {
+        clearInterval(progressTickTimer);
+        progressTickTimer = null;
+      }
+    }, intervalMs);
+  }
+
+  function completeProgress() {
+    clearProgressTimers();
+    applyProgressVisual(100, 'success');
+    progressResetTimer = setTimeout(() => {
+      progressResetTimer = null;
+      applyProgressVisual(0, 'idle');
+    }, 1800);
+  }
+
+  function resetProgress(flashError = false) {
+    clearProgressTimers();
+    if (!flashError) {
+      applyProgressVisual(0, 'idle');
+      return;
+    }
+    applyProgressVisual(Math.max(state.progress, 28), 'error');
+    progressResetTimer = setTimeout(() => {
+      progressResetTimer = null;
+      applyProgressVisual(0, 'idle');
+    }, 900);
   }
 
   function renderNotebookOptions() {
@@ -1124,6 +1324,7 @@
       state.apiMode === 'official'
         ? '正在通过官方 API 导入并等待索引...'
         : '正在连接 NotebookLM...';
+    startProgressPhase(Math.max(state.progress, 52), 92, { factor: 0.08, intervalMs: 240 });
     renderUI();
 
     const targetMode = state.mode;
@@ -1143,6 +1344,7 @@
       state.statusPhase = 'error';
       state.errorCode = uploadRes?.errorCode || 'RPC_ERROR';
       state.statusMessage = uploadRes?.errorMessage || '导入 NotebookLM 失败';
+      resetProgress(true);
       renderUI();
       return;
     }
@@ -1168,6 +1370,7 @@
         : '';
     state.statusMessage = `导入成功！（${stateHint}${aiTag}来源：${uploadRes.sourceTitle}）`;
     state.resultNotebookUrl = uploadRes.notebookUrl || '';
+    completeProgress();
     renderUI();
   }
 
@@ -1185,6 +1388,7 @@
     state.pendingFallback = null;
     state.lastUsedAiSummary = false;
     state.resultNotebookUrl = '';
+    startProgressPhase(12, 42, { factor: 0.09, intervalMs: 220 });
     renderUI();
 
     const extractRes = await sendBgMessage({
@@ -1198,6 +1402,7 @@
       state.statusPhase = 'error';
       state.errorCode = extractRes?.errorCode || 'EXTRACT_ERROR';
       state.statusMessage = extractRes?.errorMessage || '提取 B 站字幕失败';
+      resetProgress(true);
       renderUI();
       return;
     }
@@ -1218,6 +1423,7 @@
         aiSummaryAvailable: Boolean(extractRes.aiSummaryAvailable),
         video: extractRes.video,
       };
+      resetProgress(false);
       renderUI();
       return;
     }
@@ -1248,6 +1454,7 @@
         ? '正在下载 B 站低码率音频并上传至官方 API（请稍候）...'
         : '正在下载 B 站低码率音频并上传至 NotebookLM（请稍候）...';
     state.resultNotebookUrl = '';
+    startProgressPhase(15, 90, { factor: 0.045, intervalMs: 260 });
     renderUI();
 
     const targetMode = state.mode;
@@ -1275,6 +1482,7 @@
       state.statusPhase = 'error';
       state.errorCode = audioRes?.errorCode || 'RPC_ERROR';
       state.statusMessage = audioRes?.errorMessage || '上传音频至 NotebookLM 失败';
+      resetProgress(true);
       renderUI();
       return;
     }
@@ -1302,6 +1510,7 @@
         : 'NotebookLM 正在后台自动转写';
     state.statusMessage = `音频已上传${sizeMb ? `（${sizeMb}）` : ''}！${progressHint}（来源：${audioRes.sourceTitle}）`;
     state.resultNotebookUrl = audioRes.notebookUrl || '';
+    completeProgress();
     renderUI();
   }
 
@@ -1463,6 +1672,7 @@
       state.resultNotebookUrl = '';
       state.statusPhase = 'idle';
       state.statusMessage = '';
+      resetProgress(false);
       if (state.panelOpen) {
         initContextData();
       } else {
@@ -1523,6 +1733,12 @@
       state.compactTrigger = Boolean(next.compactTrigger);
       renderUI();
     });
+  }
+
+  if (globalThis.__BILI2NLM_TEST_ENV__ === true) {
+    globalThis.__BILI2NLM_TEST_HOOKS__ = {
+      stepAsymptoticProgress,
+    };
   }
 
   // 初始挂载（等待 B 站工具栏渲染，5 秒后仍未找到则启用右下角悬浮胶囊兜底）
