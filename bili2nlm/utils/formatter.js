@@ -11,18 +11,24 @@ function pad2(num) {
   return String(Math.max(0, Math.floor(num))).padStart(2, '0');
 }
 
-/**
- * NotebookLM 粘贴文本来源会折叠单换行 `\n`，将文本内连续换行统一转为段落空行 `\n\n`
- * @param {string} text
- * @returns {string}
- */
-function preserveLineBreaksForNotebookLM(text) {
+function normalizeTextLines(text) {
   return String(text || '')
     .replace(/\r\n?/g, '\n')
     .split(/\n+/)
     .map((line) => line.trimEnd())
-    .filter((line) => line.trim().length > 0)
-    .join('\n\n');
+    .filter((line) => line.trim().length > 0);
+}
+
+/**
+ * NotebookLM 粘贴文本来源会折叠单换行 `\n`，在 plain 模式下将连续换行统一转为段落空行 `\n\n`；
+ * 官方 API 的 Markdown 模式（targetFormat === 'markdown'）保留标准单换行。
+ * @param {string} text
+ * @param {'plain' | 'markdown'} [targetFormat]
+ * @returns {string}
+ */
+function preserveLineBreaksForNotebookLM(text, targetFormat = 'plain') {
+  const lines = normalizeTextLines(text);
+  return lines.join(targetFormat === 'markdown' ? '\n' : '\n\n');
 }
 
 /**
@@ -68,9 +74,8 @@ export function formatTimestamp(seconds, useHours) {
   return `[${formatDuration(seconds, useHours)}]`;
 }
 
-function buildMetadataHeader(video, extraLines = []) {
-  const blocks = [
-    `# ${video.title}`,
+function buildMetadataHeader(video, extraLines = [], targetFormat = 'plain') {
+  const metaItems = [
     `- **UP 主**：${video.ownerName}`,
     `- **原视频链接**：${video.videoUrl}`,
     `- **BV 号**：${video.bvid}`,
@@ -78,16 +83,20 @@ function buildMetadataHeader(video, extraLines = []) {
 
   if (video.isMultiPart && video.currentPage) {
     const partName = video.currentPage.part ? ` ${video.currentPage.part}` : '';
-    blocks.push(
+    metaItems.push(
       `- **当前分 P**：P${video.currentPage.page}${partName}（共 ${video.pages.length} P）`
     );
   }
 
   for (const extra of extraLines) {
-    if (extra) blocks.push(extra);
+    if (extra) metaItems.push(extra);
   }
 
-  blocks.push('---');
+  if (targetFormat === 'markdown') {
+    return `# ${video.title}\n\n${metaItems.join('\n')}\n\n---\n\n`;
+  }
+
+  const blocks = [`# ${video.title}`, ...metaItems, '---'];
   return `${blocks.join('\n\n')}\n\n`;
 }
 
@@ -95,29 +104,40 @@ function buildMetadataHeader(video, extraLines = []) {
  * 将 B 站官方 AI 总结渲染为 Markdown 区块
  * @param {{ available?: boolean, summary?: string, sections?: Array<{ title: string, timestampSec: number, parts?: Array<{ timestampSec: number, content: string }> }> } | null} aiSummary
  * @param {boolean} [useHours]
+ * @param {'plain' | 'markdown'} [targetFormat]
  * @returns {string}
  */
-export function formatAiSummarySection(aiSummary, useHours = false) {
+export function formatAiSummarySection(
+  aiSummary,
+  useHours = false,
+  targetFormat = 'plain'
+) {
   if (!aiSummary?.available) return '';
 
   const blocks = ['## B 站官方 AI 总结'];
 
-  const summaryText = preserveLineBreaksForNotebookLM(aiSummary.summary);
+  const summaryText = preserveLineBreaksForNotebookLM(aiSummary.summary, targetFormat);
   if (summaryText) {
     blocks.push(summaryText);
   }
 
   if (Array.isArray(aiSummary.sections) && aiSummary.sections.length > 0) {
     blocks.push('### 分段大纲');
+    const outlineLines = [];
     for (const section of aiSummary.sections) {
       if (section.title) {
-        blocks.push(`- ${formatTimestamp(section.timestampSec, useHours)} **${section.title}**`);
+        outlineLines.push(`- ${formatTimestamp(section.timestampSec, useHours)} **${section.title}**`);
       }
       if (Array.isArray(section.parts)) {
         for (const part of section.parts) {
-          blocks.push(`  - ${formatTimestamp(part.timestampSec, useHours)} ${part.content}`);
+          outlineLines.push(`  - ${formatTimestamp(part.timestampSec, useHours)} ${part.content}`);
         }
       }
+    }
+    if (outlineLines.length > 0) {
+      blocks.push(
+        targetFormat === 'markdown' ? outlineLines.join('\n') : outlineLines.join('\n\n')
+      );
     }
   }
 
@@ -170,14 +190,14 @@ function joinPlainParagraphs(body) {
  * @param {Record<string, any>} video
  * @param {Record<string, any>} track
  * @param {Array<{ from: number, to: number, content: string }>} body
- * @param {{ includeTimestamps?: boolean, aiSummary?: Record<string, any> | null }} [options]
+ * @param {{ includeTimestamps?: boolean, aiSummary?: Record<string, any> | null, targetFormat?: 'plain' | 'markdown' }} [options]
  * @returns {string}
  */
 export function formatSubtitleDocument(
   video,
   track,
   body,
-  { includeTimestamps = true, aiSummary = null } = {}
+  { includeTimestamps = true, aiSummary = null, targetFormat = 'plain' } = {}
 ) {
   const maxFrom = body.reduce((max, item) => Math.max(max, Number(item.from) || 0), 0);
   const durationRef = Math.max(Number(video?.currentPage?.duration || 0), maxFrom);
@@ -189,8 +209,8 @@ export function formatSubtitleDocument(
     extraLines.push('- **AI 总结**：已附带 B 站官方 AI 总结');
   }
 
-  const header = buildMetadataHeader(video, extraLines);
-  const summaryBlock = formatAiSummarySection(aiSummary, useHours);
+  const header = buildMetadataHeader(video, extraLines, targetFormat);
+  const summaryBlock = formatAiSummarySection(aiSummary, useHours, targetFormat);
 
   if (!includeTimestamps) {
     return `${header}${summaryBlock}## 视频字幕正文（纯段落）\n\n${joinPlainParagraphs(body)}\n`;
@@ -202,39 +222,49 @@ export function formatSubtitleDocument(
       return text ? `${formatTimestamp(item.from, useHours)} ${text}` : '';
     })
     .filter(Boolean);
-  return `${header}${summaryBlock}## 视频字幕正文（带时间戳）\n\n${lines.join('\n\n')}\n`;
+  const lineSeparator = targetFormat === 'markdown' ? '\n' : '\n\n';
+  return `${header}${summaryBlock}## 视频字幕正文（带时间戳）\n\n${lines.join(lineSeparator)}\n`;
 }
 
 /**
  * 无字幕兜底文档：导入视频标题、UP主、官方 AI 总结（若有）、简介与分P目录
  * @param {Record<string, any>} video
- * @param {{ aiSummary?: Record<string, any> | null }} [options]
+ * @param {{ aiSummary?: Record<string, any> | null, targetFormat?: 'plain' | 'markdown' }} [options]
  * @returns {string}
  */
-export function formatMetadataFallbackDocument(video, { aiSummary = null } = {}) {
+export function formatMetadataFallbackDocument(
+  video,
+  { aiSummary = null, targetFormat = 'plain' } = {}
+) {
   const useHours = Number(video?.currentPage?.duration || video?.duration || 0) >= 3600;
   const note = aiSummary?.available
     ? '当前视频未检测到文字字幕，已自动导入官方 AI 总结与基础信息'
     : '当前视频未检测到 CC/AI 字幕，已自动导入基础信息与分P目录';
 
-  const header = buildMetadataHeader(video, [
-    `- **视频时长**：${formatDuration(video.duration)}`,
-    `- **来源说明**：${note}`,
-  ]);
+  const header = buildMetadataHeader(
+    video,
+    [
+      `- **视频时长**：${formatDuration(video.duration)}`,
+      `- **来源说明**：${note}`,
+    ],
+    targetFormat
+  );
 
-  const summaryBlock = formatAiSummarySection(aiSummary, useHours);
+  const summaryBlock = formatAiSummarySection(aiSummary, useHours, targetFormat);
   const blocks = ['## 视频简介'];
-  const desc = preserveLineBreaksForNotebookLM(video.desc);
+  const desc = preserveLineBreaksForNotebookLM(video.desc, targetFormat);
   blocks.push(desc || '（该视频暂无简介）');
 
   if (Array.isArray(video.pages) && video.pages.length > 0) {
     blocks.push('## 分P目录');
+    const pageLines = [];
     for (const page of video.pages) {
       const partName = page.part ? ` ${page.part}` : '';
       const durText = page.duration ? ` (${formatDuration(page.duration)})` : '';
       const activeTag = page.page === video.pageNumber ? ' [当前观看]' : '';
-      blocks.push(`- P${page.page}${partName}${durText}${activeTag}`);
+      pageLines.push(`- P${page.page}${partName}${durText}${activeTag}`);
     }
+    blocks.push(targetFormat === 'markdown' ? pageLines.join('\n') : pageLines.join('\n\n'));
   }
 
   return `${header}${summaryBlock}${blocks.join('\n\n')}\n`;

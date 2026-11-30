@@ -15,16 +15,24 @@ import {
   formatSubtitleDocument,
 } from './utils/formatter.js';
 import {
-  NotebookLMError,
-  addTextSource,
-  clearTokenCache,
-  createNotebook,
-  listNotebooks,
-  uploadAudioSource,
-} from './utils/notebooklm.js';
-import { NOTEBOOKLM_DEFAULT_ORIGIN } from './utils/rpc-config.js';
+  ALL_HOST_ORIGINS,
+  addTextSourceByMode,
+  createNotebookByMode,
+  getNotebookHomeUrlForSettings,
+  getRequiredOriginsForSettings,
+  isOfficialApiMode,
+  listNotebooksByMode,
+  uploadAudioSourceByMode,
+} from './utils/notebook-provider.js';
+import { NotebookLMError, clearTokenCache } from './utils/notebooklm.js';
 import {
-  buildNotebookHomeUrl,
+  clearOfficialAuth,
+  getAuthStatusSummary,
+  getOAuthRedirectUri,
+  saveManualToken,
+  startOAuthLogin,
+} from './utils/official-auth.js';
+import {
   getSettings,
   normalizeAccountIndex,
   saveSettings,
@@ -32,22 +40,7 @@ import {
 
 const ext = globalThis.browser ?? globalThis.chrome;
 
-export const CORE_HOST_ORIGINS = [
-  '*://*.bilibili.com/*',
-  '*://*.hdslb.com/*',
-  'https://notebooklm.google.com/*',
-  'https://notebook.google.com/*',
-];
-
-export const AUDIO_CDN_ORIGINS = [
-  '*://*.bilivideo.com/*',
-  '*://*.bilivideo.cn/*',
-  '*://*.akamaized.net/*',
-];
-
-export const ALL_HOST_ORIGINS = [...CORE_HOST_ORIGINS, ...AUDIO_CDN_ORIGINS];
-
-async function checkHostPermissions(origins = CORE_HOST_ORIGINS) {
+async function checkHostPermissions(origins) {
   if (!ext?.permissions?.contains) {
     return { granted: true, missingOrigins: [] };
   }
@@ -66,7 +59,7 @@ async function checkHostPermissions(origins = CORE_HOST_ORIGINS) {
   };
 }
 
-async function ensureHostPermissionsOrError(origins = CORE_HOST_ORIGINS, hintPrefix = '') {
+async function ensureHostPermissionsOrError(origins, hintPrefix = '') {
   const permissions = await checkHostPermissions(origins);
   if (permissions.granted) return null;
   const label = hintPrefix || 'Firefox 尚未授予站点访问权限';
@@ -100,20 +93,20 @@ async function handleMessage(message) {
 
   switch (action) {
     case 'GET_SETTINGS': {
-      const [settings, corePerms, allPerms] = await Promise.all([
-        getSettings(),
-        checkHostPermissions(CORE_HOST_ORIGINS),
+      const settings = await getSettings();
+      const [corePerms, allPerms, authStatus] = await Promise.all([
+        checkHostPermissions(getRequiredOriginsForSettings(settings)),
         checkHostPermissions(ALL_HOST_ORIGINS),
+        getAuthStatusSummary(settings),
       ]);
       return {
         ok: true,
         settings,
         permissions: corePerms,
         allPermissions: allPerms,
-        notebookHomeUrl: buildNotebookHomeUrl(
-          NOTEBOOKLM_DEFAULT_ORIGIN,
-          settings.googleAccountIndex
-        ),
+        notebookHomeUrl: getNotebookHomeUrlForSettings(settings),
+        authStatus,
+        redirectUri: getOAuthRedirectUri(),
       };
     }
 
@@ -123,13 +116,71 @@ async function handleMessage(message) {
       if (prev.googleAccountIndex !== next.googleAccountIndex) {
         clearTokenCache();
       }
+      const [corePerms, authStatus] = await Promise.all([
+        checkHostPermissions(getRequiredOriginsForSettings(next)),
+        getAuthStatusSummary(next),
+      ]);
       return {
         ok: true,
         settings: next,
-        notebookHomeUrl: buildNotebookHomeUrl(
-          NOTEBOOKLM_DEFAULT_ORIGIN,
-          next.googleAccountIndex
-        ),
+        permissions: corePerms,
+        notebookHomeUrl: getNotebookHomeUrlForSettings(next),
+        authStatus,
+      };
+    }
+
+    case 'GET_OFFICIAL_AUTH_STATUS': {
+      const settings = await getSettings();
+      const authStatus = await getAuthStatusSummary(settings);
+      return {
+        ok: true,
+        authStatus,
+        redirectUri: getOAuthRedirectUri(),
+      };
+    }
+
+    case 'START_OFFICIAL_OAUTH': {
+      const patch = {};
+      if (typeof message?.gcpProjectId === 'string') {
+        patch.gcpProjectId = message.gcpProjectId;
+      }
+      if (typeof message?.oauthClientId === 'string') {
+        patch.oauthClientId = message.oauthClientId;
+      }
+      const settings = Object.keys(patch).length > 0 ? await saveSettings(patch) : await getSettings();
+      await startOAuthLogin({ clientId: settings.oauthClientId, interactive: true });
+      const authStatus = await getAuthStatusSummary(settings);
+      return {
+        ok: true,
+        settings,
+        authStatus,
+      };
+    }
+
+    case 'SAVE_MANUAL_TOKEN': {
+      const patch = {};
+      if (typeof message?.gcpProjectId === 'string') {
+        patch.gcpProjectId = message.gcpProjectId;
+      }
+      const settings = Object.keys(patch).length > 0 ? await saveSettings(patch) : await getSettings();
+      const authStatus = await saveManualToken({
+        accessToken: message?.accessToken,
+        projectId: settings.gcpProjectId,
+      });
+      return {
+        ok: true,
+        settings,
+        authStatus,
+      };
+    }
+
+    case 'SIGN_OUT_OFFICIAL': {
+      await clearOfficialAuth();
+      const settings = await getSettings();
+      const authStatus = await getAuthStatusSummary(settings);
+      return {
+        ok: true,
+        authStatus,
       };
     }
 
@@ -146,7 +197,8 @@ async function handleMessage(message) {
     }
 
     case 'GET_VIDEO_INFO': {
-      const permErr = await ensureHostPermissionsOrError(CORE_HOST_ORIGINS);
+      const settings = await getSettings();
+      const permErr = await ensureHostPermissionsOrError(getRequiredOriginsForSettings(settings));
       if (permErr) return permErr;
       const video = await fetchVideoMetadata(message.url);
       return {
@@ -157,29 +209,30 @@ async function handleMessage(message) {
     }
 
     case 'LIST_NOTEBOOKS': {
-      const permErr = await ensureHostPermissionsOrError(CORE_HOST_ORIGINS);
-      if (permErr) return permErr;
       const settings = await getSettings();
+      const permErr = await ensureHostPermissionsOrError(getRequiredOriginsForSettings(settings));
+      if (permErr) return permErr;
       const accountIndex =
         typeof message.accountIndex === 'number'
           ? normalizeAccountIndex(message.accountIndex)
           : settings.googleAccountIndex;
 
-      const result = await listNotebooks(accountIndex, {
+      const result = await listNotebooksByMode(settings, {
+        accountIndex,
         forceRefresh: Boolean(message.forceRefresh),
       });
 
       return {
         ok: true,
         ...result,
-        notebookHomeUrl: buildNotebookHomeUrl(result.origin, accountIndex),
+        notebookHomeUrl: getNotebookHomeUrlForSettings(settings, accountIndex),
       };
     }
 
     case 'EXTRACT_SUBTITLE': {
-      const permErr = await ensureHostPermissionsOrError(CORE_HOST_ORIGINS);
-      if (permErr) return permErr;
       const settings = await getSettings();
+      const permErr = await ensureHostPermissionsOrError(getRequiredOriginsForSettings(settings));
+      if (permErr) return permErr;
       const includeTimestamps =
         typeof message.includeTimestamps === 'boolean'
           ? message.includeTimestamps
@@ -188,6 +241,7 @@ async function handleMessage(message) {
         typeof message.includeAiSummary === 'boolean'
           ? message.includeAiSummary
           : settings.includeAiSummary;
+      const targetFormat = isOfficialApiMode(settings) ? 'markdown' : 'plain';
 
       const extracted = await extractVideoSubtitle(message.url, { includeAiSummary });
       const sourceTitle = buildSourceTitle(extracted.video);
@@ -195,6 +249,7 @@ async function handleMessage(message) {
       const aiSummaryAvailable = Boolean(aiSummary?.available);
       const fallbackContent = formatMetadataFallbackDocument(extracted.video, {
         aiSummary,
+        targetFormat,
       });
 
       if (!extracted.hasSubtitle) {
@@ -215,7 +270,7 @@ async function handleMessage(message) {
         extracted.video,
         extracted.track,
         extracted.body,
-        { includeTimestamps, aiSummary }
+        { includeTimestamps, aiSummary, targetFormat }
       );
 
       return {
@@ -237,9 +292,9 @@ async function handleMessage(message) {
     }
 
     case 'UPLOAD_TO_NOTEBOOKLM': {
-      const permErr = await ensureHostPermissionsOrError(CORE_HOST_ORIGINS);
-      if (permErr) return permErr;
       const settings = await getSettings();
+      const permErr = await ensureHostPermissionsOrError(getRequiredOriginsForSettings(settings));
+      if (permErr) return permErr;
       const accountIndex =
         typeof message.accountIndex === 'number'
           ? normalizeAccountIndex(message.accountIndex)
@@ -253,34 +308,37 @@ async function handleMessage(message) {
           String(message.newNotebookTitle || '').trim() ||
           String(message.sourceTitle || '').trim() ||
           'B站视频笔记';
-        createdNotebook = await createNotebook(newTitle, accountIndex);
+        createdNotebook = await createNotebookByMode(newTitle, settings, { accountIndex });
         targetNotebookId = createdNotebook.id;
       }
 
-      const uploadResult = await addTextSource(
+      const uploadResult = await addTextSourceByMode(
         targetNotebookId,
         message.sourceTitle,
         message.content,
-        accountIndex
+        settings,
+        { accountIndex }
       );
 
       return {
         ok: true,
+        apiMode: settings.apiMode,
         notebookId: uploadResult.notebookId,
         notebookUrl: uploadResult.url,
         sourceTitle: uploadResult.sourceTitle,
+        sourceState: uploadResult.sourceState || 'ACTIVE',
         createdNotebook,
       };
     }
 
     case 'UPLOAD_AUDIO_FALLBACK': {
+      const settings = await getSettings();
       const permErr = await ensureHostPermissionsOrError(
-        ALL_HOST_ORIGINS,
+        getRequiredOriginsForSettings(settings, { includeAudioCdn: true }),
         '上传 B 站纯音频需要授予视频音频 CDN 域名访问权限'
       );
       if (permErr) return permErr;
 
-      const settings = await getSettings();
       const accountIndex =
         typeof message.accountIndex === 'number'
           ? normalizeAccountIndex(message.accountIndex)
@@ -302,14 +360,15 @@ async function handleMessage(message) {
           String(message.newNotebookTitle || '').trim() ||
           video.title ||
           sourceTitle;
-        createdNotebook = await createNotebook(newTitle, accountIndex);
+        createdNotebook = await createNotebookByMode(newTitle, settings, { accountIndex });
         targetNotebookId = createdNotebook.id;
       }
 
-      const uploadResult = await uploadAudioSource(
+      const uploadResult = await uploadAudioSourceByMode(
         targetNotebookId,
         sourceTitle,
         audioData.buffer,
+        settings,
         {
           mimeType: audioData.mimeType,
           accountIndex,
@@ -318,9 +377,11 @@ async function handleMessage(message) {
 
       return {
         ok: true,
+        apiMode: settings.apiMode,
         notebookId: uploadResult.notebookId,
         notebookUrl: uploadResult.url,
         sourceTitle: uploadResult.sourceTitle,
+        sourceState: uploadResult.sourceState || 'PROCESSING',
         byteLength: audioData.byteLength,
         createdNotebook,
       };

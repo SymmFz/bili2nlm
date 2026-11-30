@@ -40,22 +40,109 @@
       </section>
 
       <section class="card">
-        <label class="field-group" for="account-index">
-          <span class="label-title">Google 多账号槽位</span>
-          <span class="label-desc">对应 NotebookLM 登录路径（默认 / 即 authuser=0）</span>
-          <select id="account-index" class="select">
-            <option value="0">账号 #0（默认 /）</option>
-            <option value="1">账号 #1（authuser=1）</option>
-            <option value="2">账号 #2（authuser=2）</option>
-            <option value="3">账号 #3（authuser=3）</option>
-            <option value="4">账号 #4（authuser=4）</option>
-            <option value="5">账号 #5（authuser=5）</option>
-            <option value="6">账号 #6（authuser=6）</option>
-            <option value="7">账号 #7（authuser=7）</option>
-            <option value="8">账号 #8（authuser=8）</option>
-            <option value="9">账号 #9（authuser=9）</option>
+        <label class="field-group" for="api-mode">
+          <span class="label-title">接口模式（API 引擎）</span>
+          <span class="label-desc">默认使用旧版 Cookie 接口；也可切换为 Google 官方 Gemini Notebook API</span>
+          <select id="api-mode" class="select">
+            <option value="legacy">旧版接口（浏览器 Cookie，默认免配置）</option>
+            <option value="official">Google 官方 Gemini Notebook API（OAuth）</option>
           </select>
         </label>
+
+        <div id="legacy-config-group" class="mode-group">
+          <label class="field-group" for="account-index">
+            <span class="label-title">Google 多账号槽位</span>
+            <span class="label-desc">对应 NotebookLM 登录路径（默认 / 即 authuser=0）</span>
+            <select id="account-index" class="select">
+              <option value="0">账号 #0（默认 /）</option>
+              <option value="1">账号 #1（authuser=1）</option>
+              <option value="2">账号 #2（authuser=2）</option>
+              <option value="3">账号 #3（authuser=3）</option>
+              <option value="4">账号 #4（authuser=4）</option>
+              <option value="5">账号 #5（authuser=5）</option>
+              <option value="6">账号 #6（authuser=6）</option>
+              <option value="7">账号 #7（authuser=7）</option>
+              <option value="8">账号 #8（authuser=8）</option>
+              <option value="9">账号 #9（authuser=9）</option>
+            </select>
+          </label>
+        </div>
+
+        <div id="official-config-group" class="mode-group hidden">
+          <div class="auth-status-row">
+            <span class="label-title">官方 API 授权状态</span>
+            <span id="official-auth-status" class="auth-status-pill idle">未授权</span>
+          </div>
+          <p id="official-auth-feedback" class="auth-feedback hidden"></p>
+
+          <label class="field-group" for="gcp-project-id">
+            <span class="label-title">Google Cloud Project ID</span>
+            <input
+              id="gcp-project-id"
+              type="text"
+              class="text-input"
+              placeholder="例如：my-notebook-project"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </label>
+
+          <label class="field-group" for="oauth-client-id">
+            <span class="label-title">OAuth Client ID（Web 应用）</span>
+            <input
+              id="oauth-client-id"
+              type="text"
+              class="text-input"
+              placeholder="xxxxxx.apps.googleusercontent.com"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </label>
+
+          <div class="btn-row">
+            <button id="oauth-login-btn" type="button" class="btn-primary">连接 Google 账号</button>
+            <button id="oauth-logout-btn" type="button" class="btn-secondary">退出授权</button>
+          </div>
+
+          <label class="toggle-row" for="wait-source-active">
+            <div class="toggle-info">
+              <span class="label-title">导入后等待索引完成（ACTIVE）</span>
+              <span class="label-desc">轮询来源入库状态，关闭则提交后立即返回</span>
+            </div>
+            <input id="wait-source-active" type="checkbox" class="checkbox" />
+          </label>
+
+          <details class="setup-guide">
+            <summary class="guide-summary">配置引导与手动 Token（gcloud 调试）</summary>
+            <div class="guide-body">
+              <div class="field-group">
+                <span class="label-desc">扩展 Redirect URI（填入 GCP OAuth 授权重定向 URI）</span>
+                <div class="redirect-row">
+                  <input id="oauth-redirect-uri" type="text" class="text-input mono" readonly />
+                  <button id="copy-redirect-btn" type="button" class="btn-mini">复制</button>
+                </div>
+              </div>
+              <ol class="guide-steps">
+                <li>在 GCP 项目中启用 <code>notebook.googleapis.com</code>；</li>
+                <li>创建 Web 应用 OAuth 客户端并添加上方 Redirect URI；</li>
+                <li>Public Preview 目前仅支持<strong>个人 Google 账号</strong>（暂不支持 Workspace）。</li>
+              </ol>
+              <div class="field-group">
+                <span class="label-desc">或粘贴 gcloud Bearer Token（跳过 OAuth 客户端配置）</span>
+                <div class="redirect-row">
+                  <input
+                    id="manual-token-input"
+                    type="password"
+                    class="text-input mono"
+                    placeholder="ya29.a0..."
+                    autocomplete="off"
+                  />
+                  <button id="save-manual-token-btn" type="button" class="btn-mini">保存</button>
+                </div>
+              </div>
+            </div>
+          </details>
+        </div>
 
         <label class="field-group" for="default-mode">
           <span class="label-title">默认导入目标</span>

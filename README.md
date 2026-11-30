@@ -25,6 +25,21 @@
 - 默认附带 B 站官方 AI 总结与分段大纲，可在面板或扩展设置中随时关闭
 - 支持在扩展弹窗中切换多个 Google 账号
 
+## 接口模式（双引擎支持）
+
+在扩展设置弹窗中可通过「**接口模式（API 引擎）**」下拉框自由切换：
+
+- **旧版接口（浏览器 Cookie，默认）**：沿用浏览器登录态，零配置开箱即用，兼容个人与 Workspace 账号。
+- **Google 官方 Gemini Notebook API（OAuth）**：基于 `https://notebook.googleapis.com/v1`，支持原生 Markdown 排版、200 MiB 音频上传与来源索引状态（`PROCESSING` → `ACTIVE`）轮询。
+
+### 启用官方 Gemini Notebook API（纯本地零后端 BYO-GCP）
+
+1. 在 [Google Cloud Console](https://console.cloud.google.com/) 选择或创建一个项目，启用 `notebook.googleapis.com`（`Gemini Notebook API`）。
+2. 打开扩展设置弹窗，将接口模式切换为「Google 官方 Gemini Notebook API（OAuth）」，填写 **Project ID**。
+3. 从「配置引导」中复制本扩展的 **Redirect URI**，在 GCP「API 和服务 → 凭据」创建 **Web 应用 OAuth 2.0 客户端 ID**并填入该 Redirect URI，随后将 Client ID 填回弹窗并点击「连接 Google 账号」（也可在折叠引导中直接粘贴 `gcloud auth application-default print-access-token` 取得的 Bearer Token 进行调试）。
+
+> 注：官方 Gemini Notebook API 目前处于 Public Preview 阶段，**仅支持个人 Google 账号**（Google Workspace 账号会返回 `403`）。
+
 ## 隐私说明
 
 本扩展完全在本地浏览器运行，仅直接与 B 站和 Google NotebookLM 通信，不收集任何个人数据，也不经过任何第三方服务器。

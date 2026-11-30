@@ -20,6 +20,8 @@
     selectedNotebookId: '',
     searchFilter: '',
     mode: 'existing', // 'existing' | 'new'
+    apiMode: 'legacy', // 'legacy' | 'official'
+    gcpProjectId: '',
     includeTimestamps: true,
     includeAiSummary: true,
     lastUsedAiSummary: false,
@@ -855,7 +857,9 @@
     for (const nb of filtered) {
       const opt = document.createElement('option');
       opt.value = nb.id;
-      opt.textContent = `${nb.emoji} ${nb.title}（${nb.sourceCount} 个来源）`;
+      const countSuffix =
+        typeof nb.sourceCount === 'number' ? `（${nb.sourceCount} 个来源）` : '';
+      opt.textContent = `${nb.emoji} ${nb.title}${countSuffix}`;
       if (nb.id === state.selectedNotebookId) {
         opt.selected = true;
         hasSelected = true;
@@ -875,8 +879,14 @@
     ui.triggerBtn.classList.toggle('active', state.panelOpen);
     ui.panel.classList.toggle('open', state.panelOpen);
 
-    const emailPart = state.accountEmail ? ` (${state.accountEmail})` : '';
-    ui.accountBadge.textContent = `账号 #${state.accountIndex}${emailPart}`;
+    if (state.apiMode === 'official') {
+      ui.accountBadge.textContent = state.gcpProjectId
+        ? `官方 API · ${state.gcpProjectId}`
+        : '官方 API';
+    } else {
+      const emailPart = state.accountEmail ? ` (${state.accountEmail})` : '';
+      ui.accountBadge.textContent = `账号 #${state.accountIndex}${emailPart}`;
+    }
 
     if (state.videoInfo) {
       const pTag = state.videoInfo.isMultiPart
@@ -966,18 +976,25 @@
       ui.statusBox.classList.add('error');
       ui.statusText.textContent = state.statusMessage || '操作失败，请重试。';
 
-      if (state.errorCode === 'PERMISSION_REQUIRED') {
+      const needSettingsAction =
+        state.errorCode === 'PERMISSION_REQUIRED' ||
+        state.errorCode === 'CONFIG_REQUIRED' ||
+        state.errorCode === 'PERMISSION_DENIED' ||
+        (state.errorCode === 'AUTH_REQUIRED' && state.apiMode === 'official');
+
+      if (needSettingsAction) {
         const permBtn = document.createElement('button');
         permBtn.type = 'button';
         permBtn.className = 'mini-btn';
-        permBtn.textContent = '打开设置页授权';
+        permBtn.textContent =
+          state.errorCode === 'PERMISSION_REQUIRED' ? '打开设置页授权' : '打开设置页配置/授权';
         permBtn.addEventListener('click', () => {
           sendBgMessage({ action: 'OPEN_OPTIONS' }).catch(() => {});
         });
         ui.statusActions.appendChild(permBtn);
       }
 
-      if (state.errorCode === 'AUTH_REQUIRED') {
+      if (state.errorCode === 'AUTH_REQUIRED' && state.apiMode !== 'official') {
         const loginLink = document.createElement('a');
         loginLink.className = 'action-link';
         loginLink.href = state.notebookHomeUrl;
@@ -1005,6 +1022,14 @@
   async function initContextData() {
     const settingsRes = await sendBgMessage({ action: 'GET_SETTINGS' });
     if (settingsRes?.ok) {
+      const nextApiMode = settingsRes.settings.apiMode === 'official' ? 'official' : 'legacy';
+      if (state.apiMode !== nextApiMode) {
+        state.notebooksLoaded = false;
+        state.notebooks = [];
+        state.selectedNotebookId = '';
+      }
+      state.apiMode = nextApiMode;
+      state.gcpProjectId = settingsRes.settings.gcpProjectId || '';
       state.includeTimestamps = settingsRes.settings.includeTimestamps;
       state.includeAiSummary = settingsRes.settings.includeAiSummary !== false;
       state.accountIndex = settingsRes.settings.googleAccountIndex;
@@ -1054,6 +1079,8 @@
 
     state.notebooksLoaded = true;
     state.notebooks = res.notebooks || [];
+    state.apiMode = res.apiMode === 'official' ? 'official' : 'legacy';
+    state.gcpProjectId = res.projectId || state.gcpProjectId;
     state.accountIndex = res.accountIndex ?? state.accountIndex;
     state.accountEmail = res.accountEmail || null;
     state.notebookHomeUrl = res.notebookHomeUrl || state.notebookHomeUrl;
@@ -1070,7 +1097,10 @@
 
   async function uploadContent(sourceTitle, content) {
     state.statusPhase = 'connecting';
-    state.statusMessage = '正在连接 NotebookLM...';
+    state.statusMessage =
+      state.apiMode === 'official'
+        ? '正在通过官方 API 导入并等待索引...'
+        : '正在连接 NotebookLM...';
     renderUI();
 
     const targetMode = state.mode;
@@ -1100,7 +1130,7 @@
           id: uploadRes.createdNotebook.id,
           title: uploadRes.createdNotebook.title,
           emoji: '📓',
-          sourceCount: 1,
+          sourceCount: state.apiMode === 'official' ? null : 1,
         },
         ...state.notebooks,
       ];
@@ -1109,7 +1139,11 @@
 
     state.statusPhase = 'success';
     const aiTag = state.lastUsedAiSummary ? '含官方 AI 总结 · ' : '';
-    state.statusMessage = `导入成功！（${aiTag}来源：${uploadRes.sourceTitle}）`;
+    const stateHint =
+      uploadRes.apiMode === 'official' && uploadRes.sourceState === 'PROCESSING'
+        ? '已提交，正在后台索引 · '
+        : '';
+    state.statusMessage = `导入成功！（${stateHint}${aiTag}来源：${uploadRes.sourceTitle}）`;
     state.resultNotebookUrl = uploadRes.notebookUrl || '';
     renderUI();
   }
@@ -1186,7 +1220,10 @@
     }
 
     state.statusPhase = 'connecting';
-    state.statusMessage = '正在下载 B 站低码率音频并上传至 NotebookLM（请稍候）...';
+    state.statusMessage =
+      state.apiMode === 'official'
+        ? '正在下载 B 站低码率音频并上传至官方 API（请稍候）...'
+        : '正在下载 B 站低码率音频并上传至 NotebookLM（请稍候）...';
     state.resultNotebookUrl = '';
     renderUI();
 
@@ -1225,7 +1262,7 @@
           id: audioRes.createdNotebook.id,
           title: audioRes.createdNotebook.title,
           emoji: '📓',
-          sourceCount: 1,
+          sourceCount: state.apiMode === 'official' ? null : 1,
         },
         ...state.notebooks,
       ];
@@ -1236,7 +1273,11 @@
       ? `${(audioRes.byteLength / 1024 / 1024).toFixed(1)} MB`
       : '';
     state.statusPhase = 'success';
-    state.statusMessage = `音频已上传${sizeMb ? `（${sizeMb}）` : ''}！NotebookLM 正在后台自动转写（来源：${audioRes.sourceTitle}）`;
+    const progressHint =
+      audioRes.apiMode === 'official' && audioRes.sourceState === 'ACTIVE'
+        ? '已完成转写并入库'
+        : 'NotebookLM 正在后台自动转写';
+    state.statusMessage = `音频已上传${sizeMb ? `（${sizeMb}）` : ''}！${progressHint}（来源：${audioRes.sourceTitle}）`;
     state.resultNotebookUrl = audioRes.notebookUrl || '';
     renderUI();
   }

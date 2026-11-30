@@ -7,10 +7,14 @@ const ext = globalThis.browser ?? globalThis.chrome;
 export const STORAGE_KEY = 'bili2nlm_settings';
 
 export const DEFAULT_SETTINGS = Object.freeze({
+  apiMode: 'legacy',
   includeTimestamps: true,
   includeAiSummary: true,
   googleAccountIndex: 0,
   defaultTargetMode: 'existing',
+  gcpProjectId: '',
+  oauthClientId: '',
+  waitForSourceActive: true,
 });
 
 /**
@@ -26,11 +30,21 @@ export function normalizeAccountIndex(value) {
 }
 
 /**
+ * 规范化接口模式（仅允许 'official' | 'legacy'，默认 'legacy'）
+ * @param {unknown} value
+ * @returns {'official' | 'legacy'}
+ */
+export function normalizeApiMode(value) {
+  return value === 'official' ? 'official' : 'legacy';
+}
+
+/**
  * 规范化设置对象
  * @param {Record<string, unknown>} raw
  */
 export function normalizeSettings(raw = {}) {
   return {
+    apiMode: normalizeApiMode(raw.apiMode),
     includeTimestamps:
       typeof raw.includeTimestamps === 'boolean'
         ? raw.includeTimestamps
@@ -42,12 +56,18 @@ export function normalizeSettings(raw = {}) {
     googleAccountIndex: normalizeAccountIndex(raw.googleAccountIndex),
     defaultTargetMode:
       raw.defaultTargetMode === 'new' ? 'new' : DEFAULT_SETTINGS.defaultTargetMode,
+    gcpProjectId: typeof raw.gcpProjectId === 'string' ? raw.gcpProjectId.trim() : '',
+    oauthClientId: typeof raw.oauthClientId === 'string' ? raw.oauthClientId.trim() : '',
+    waitForSourceActive:
+      typeof raw.waitForSourceActive === 'boolean'
+        ? raw.waitForSourceActive
+        : DEFAULT_SETTINGS.waitForSourceActive,
   };
 }
 
 /**
  * 读取当前持久化设置
- * @returns {Promise<{includeTimestamps: boolean, googleAccountIndex: number, defaultTargetMode: string}>}
+ * @returns {Promise<ReturnType<typeof normalizeSettings>>}
  */
 export async function getSettings() {
   if (!ext?.storage?.local) {

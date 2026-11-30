@@ -1,50 +1,108 @@
-import { NOTEBOOKLM_DEFAULT_ORIGIN } from '../utils/rpc-config.js';
 import {
-  buildNotebookHomeUrl,
+  ALL_HOST_ORIGINS,
+  getNotebookHomeUrlForSettings,
+  isOfficialApiMode,
+} from '../utils/notebook-provider.js';
+import { getAuthStatusSummary, getOAuthRedirectUri } from '../utils/official-auth.js';
+import {
   getSettings,
   normalizeAccountIndex,
+  normalizeApiMode,
   saveSettings,
 } from '../utils/storage.js';
 
 const ext = globalThis.browser ?? globalThis.chrome;
 
-const REQUIRED_ORIGINS = [
-  '*://*.bilibili.com/*',
-  '*://*.hdslb.com/*',
-  '*://*.bilivideo.com/*',
-  '*://*.bilivideo.cn/*',
-  '*://*.akamaized.net/*',
-  'https://notebooklm.google.com/*',
-  'https://notebook.google.com/*',
-];
-
 const includeTimestampsEl = document.getElementById('include-timestamps');
 const includeAiSummaryEl = document.getElementById('include-ai-summary');
+const apiModeEl = document.getElementById('api-mode');
+const legacyConfigGroupEl = document.getElementById('legacy-config-group');
+const officialConfigGroupEl = document.getElementById('official-config-group');
 const accountIndexEl = document.getElementById('account-index');
 const defaultModeEl = document.getElementById('default-mode');
+
+const officialAuthStatusEl = document.getElementById('official-auth-status');
+const officialAuthFeedbackEl = document.getElementById('official-auth-feedback');
+const gcpProjectIdEl = document.getElementById('gcp-project-id');
+const oauthClientIdEl = document.getElementById('oauth-client-id');
+const oauthLoginBtnEl = document.getElementById('oauth-login-btn');
+const oauthLogoutBtnEl = document.getElementById('oauth-logout-btn');
+const waitSourceActiveEl = document.getElementById('wait-source-active');
+const oauthRedirectUriEl = document.getElementById('oauth-redirect-uri');
+const copyRedirectBtnEl = document.getElementById('copy-redirect-btn');
+const manualTokenInputEl = document.getElementById('manual-token-input');
+const saveManualTokenBtnEl = document.getElementById('save-manual-token-btn');
+
 const saveStatusEl = document.getElementById('save-status');
 const openNlmLinkEl = document.getElementById('open-nlm-link');
 const permissionBannerEl = document.getElementById('permission-banner');
 const grantPermBtnEl = document.getElementById('grant-perm-btn');
 
 let saveTimer = null;
+let inputSaveTimer = null;
 
-function showSavedFeedback() {
+function showSavedFeedback(text = '已同步保存') {
+  saveStatusEl.textContent = text;
   saveStatusEl.classList.add('visible');
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     saveStatusEl.classList.remove('visible');
-  }, 1500);
+  }, 1600);
 }
 
-function updateNlmLink(accountIndex) {
-  openNlmLinkEl.href = buildNotebookHomeUrl(NOTEBOOKLM_DEFAULT_ORIGIN, accountIndex);
+function showAuthFeedback(message = '') {
+  if (!message) {
+    officialAuthFeedbackEl.textContent = '';
+    officialAuthFeedbackEl.classList.add('hidden');
+    return;
+  }
+  officialAuthFeedbackEl.textContent = message;
+  officialAuthFeedbackEl.classList.remove('hidden');
+}
+
+function updateModeVisibility(settings) {
+  const official = isOfficialApiMode(settings);
+  legacyConfigGroupEl.classList.toggle('hidden', official);
+  officialConfigGroupEl.classList.toggle('hidden', !official);
+  openNlmLinkEl.href = getNotebookHomeUrlForSettings(settings);
+}
+
+function renderAuthStatus(authStatus) {
+  officialAuthStatusEl.className = 'auth-status-pill';
+
+  if (!authStatus?.configured) {
+    officialAuthStatusEl.classList.add('idle');
+    officialAuthStatusEl.textContent = '未配置 Project ID';
+    oauthLogoutBtnEl.disabled = !authStatus?.authenticated;
+    return;
+  }
+
+  if (authStatus.authenticated) {
+    officialAuthStatusEl.classList.add('ok');
+    const sourceLabel = authStatus.authSource === 'manual' ? '手动 Token' : 'OAuth';
+    const ttlHint =
+      authStatus.remainingMinutes > 0 ? ` · 约 ${authStatus.remainingMinutes} 分钟` : '';
+    officialAuthStatusEl.textContent = `已授权 (${sourceLabel}${ttlHint})`;
+    oauthLogoutBtnEl.disabled = false;
+    return;
+  }
+
+  if (authStatus.expired) {
+    officialAuthStatusEl.classList.add('warn');
+    officialAuthStatusEl.textContent = '令牌已过期，请重新授权';
+    oauthLogoutBtnEl.disabled = false;
+    return;
+  }
+
+  officialAuthStatusEl.classList.add('idle');
+  officialAuthStatusEl.textContent = '未授权';
+  oauthLogoutBtnEl.disabled = true;
 }
 
 async function refreshPermissionBanner() {
   if (!ext?.permissions?.contains) return;
   try {
-    const granted = await ext.permissions.contains({ origins: REQUIRED_ORIGINS });
+    const granted = await ext.permissions.contains({ origins: ALL_HOST_ORIGINS });
     permissionBannerEl.classList.toggle('hidden', Boolean(granted));
   } catch {
     permissionBannerEl.classList.add('hidden');
@@ -53,22 +111,47 @@ async function refreshPermissionBanner() {
 
 async function persistChange(partial) {
   const saved = await saveSettings(partial);
-  updateNlmLink(saved.googleAccountIndex);
+  updateModeVisibility(saved);
+  let authStatus = null;
   try {
-    await ext.runtime.sendMessage({ action: 'SAVE_SETTINGS', settings: saved });
+    const res = await ext.runtime.sendMessage({ action: 'SAVE_SETTINGS', settings: saved });
+    authStatus = res?.authStatus || null;
   } catch {
-    // 后台休眠或未唤醒时忽略通知错误，storage 已持久化
+    // 后台休眠或未唤醒时回退本地读取状态
   }
+  if (!authStatus) {
+    authStatus = await getAuthStatusSummary(saved);
+  }
+  renderAuthStatus(authStatus);
   showSavedFeedback();
+  return saved;
+}
+
+function scheduleTextPersist() {
+  clearTimeout(inputSaveTimer);
+  inputSaveTimer = setTimeout(() => {
+    persistChange({
+      gcpProjectId: gcpProjectIdEl.value.trim(),
+      oauthClientId: oauthClientIdEl.value.trim(),
+    });
+  }, 300);
 }
 
 async function init() {
   const settings = await getSettings();
   includeTimestampsEl.checked = settings.includeTimestamps;
   includeAiSummaryEl.checked = settings.includeAiSummary;
+  apiModeEl.value = settings.apiMode;
   accountIndexEl.value = String(settings.googleAccountIndex);
   defaultModeEl.value = settings.defaultTargetMode;
-  updateNlmLink(settings.googleAccountIndex);
+  gcpProjectIdEl.value = settings.gcpProjectId;
+  oauthClientIdEl.value = settings.oauthClientId;
+  waitSourceActiveEl.checked = settings.waitForSourceActive;
+  oauthRedirectUriEl.value = getOAuthRedirectUri() || '需先授予 identity 权限后查看';
+
+  updateModeVisibility(settings);
+  const initialAuthStatus = await getAuthStatusSummary(settings);
+  renderAuthStatus(initialAuthStatus);
 
   await refreshPermissionBanner();
 
@@ -78,6 +161,11 @@ async function init() {
 
   includeAiSummaryEl.addEventListener('change', () => {
     persistChange({ includeAiSummary: Boolean(includeAiSummaryEl.checked) });
+  });
+
+  apiModeEl.addEventListener('change', () => {
+    showAuthFeedback('');
+    persistChange({ apiMode: normalizeApiMode(apiModeEl.value) });
   });
 
   accountIndexEl.addEventListener('change', () => {
@@ -92,10 +180,107 @@ async function init() {
     });
   });
 
+  waitSourceActiveEl.addEventListener('change', () => {
+    persistChange({ waitForSourceActive: Boolean(waitSourceActiveEl.checked) });
+  });
+
+  gcpProjectIdEl.addEventListener('input', scheduleTextPersist);
+  oauthClientIdEl.addEventListener('input', scheduleTextPersist);
+
+  oauthLoginBtnEl.addEventListener('click', async () => {
+    showAuthFeedback('');
+    const projectId = gcpProjectIdEl.value.trim();
+    const clientId = oauthClientIdEl.value.trim();
+    if (!projectId) {
+      showAuthFeedback('请先填写 Google Cloud Project ID。');
+      return;
+    }
+    if (!clientId) {
+      showAuthFeedback('请先填写 OAuth Client ID（Web 应用），或展开下方使用手动 Token。');
+      return;
+    }
+
+    oauthLoginBtnEl.disabled = true;
+    oauthLoginBtnEl.textContent = '授权中...';
+    try {
+      const res = await ext.runtime.sendMessage({
+        action: 'START_OFFICIAL_OAUTH',
+        gcpProjectId: projectId,
+        oauthClientId: clientId,
+      });
+      if (!res?.ok) {
+        showAuthFeedback(res?.errorMessage || 'Google OAuth 授权失败，请重试。');
+        return;
+      }
+      renderAuthStatus(res.authStatus);
+      showSavedFeedback('Google 账号已授权');
+    } catch (err) {
+      showAuthFeedback(err?.message || '发起 Google 授权失败');
+    } finally {
+      oauthLoginBtnEl.disabled = false;
+      oauthLoginBtnEl.textContent = '连接 Google 账号';
+    }
+  });
+
+  oauthLogoutBtnEl.addEventListener('click', async () => {
+    showAuthFeedback('');
+    try {
+      const res = await ext.runtime.sendMessage({ action: 'SIGN_OUT_OFFICIAL' });
+      if (res?.ok) {
+        renderAuthStatus(res.authStatus);
+        showSavedFeedback('已退出授权');
+      }
+    } catch (err) {
+      showAuthFeedback(err?.message || '退出授权失败');
+    }
+  });
+
+  copyRedirectBtnEl.addEventListener('click', async () => {
+    const uri = oauthRedirectUriEl.value;
+    if (!uri || !uri.startsWith('http')) return;
+    try {
+      await navigator.clipboard.writeText(uri);
+      showSavedFeedback('已复制 Redirect URI');
+    } catch {
+      oauthRedirectUriEl.select();
+    }
+  });
+
+  saveManualTokenBtnEl.addEventListener('click', async () => {
+    showAuthFeedback('');
+    const projectId = gcpProjectIdEl.value.trim();
+    const token = manualTokenInputEl.value.trim();
+    if (!projectId) {
+      showAuthFeedback('请先填写 Google Cloud Project ID。');
+      return;
+    }
+    if (!token) {
+      showAuthFeedback('请输入 Bearer Token。');
+      return;
+    }
+
+    try {
+      const res = await ext.runtime.sendMessage({
+        action: 'SAVE_MANUAL_TOKEN',
+        gcpProjectId: projectId,
+        accessToken: token,
+      });
+      if (!res?.ok) {
+        showAuthFeedback(res?.errorMessage || '保存手动 Token 失败');
+        return;
+      }
+      manualTokenInputEl.value = '';
+      renderAuthStatus(res.authStatus);
+      showSavedFeedback('手动 Token 已保存');
+    } catch (err) {
+      showAuthFeedback(err?.message || '保存手动 Token 失败');
+    }
+  });
+
   grantPermBtnEl.addEventListener('click', async () => {
     if (!ext?.permissions?.request) return;
     try {
-      await ext.permissions.request({ origins: REQUIRED_ORIGINS });
+      await ext.permissions.request({ origins: ALL_HOST_ORIGINS });
       await refreshPermissionBanner();
     } catch (err) {
       console.error('[Bili2NLM popup] permission request failed', err);

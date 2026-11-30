@@ -15,7 +15,8 @@
   },
   "permissions": [
     "storage",
-    "declarativeNetRequest"
+    "declarativeNetRequest",
+    "identity"
   ],
   "host_permissions": [
     "*://*.bilibili.com/*",
@@ -24,7 +25,8 @@
     "*://*.bilivideo.cn/*",
     "*://*.akamaized.net/*",
     "https://notebooklm.google.com/*",
-    "https://notebook.google.com/*"
+    "https://notebook.google.com/*",
+    "https://notebook.googleapis.com/*"
   ],
   "declarative_net_request": {
     "rule_resources": [
