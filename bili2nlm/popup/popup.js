@@ -15,6 +15,7 @@ const ext = globalThis.browser ?? globalThis.chrome;
 
 const includeTimestampsEl = document.getElementById('include-timestamps');
 const includeAiSummaryEl = document.getElementById('include-ai-summary');
+const compactTriggerEl = document.getElementById('compact-trigger');
 const apiModeEl = document.getElementById('api-mode');
 const legacyConfigGroupEl = document.getElementById('legacy-config-group');
 const officialConfigGroupEl = document.getElementById('official-config-group');
@@ -141,6 +142,7 @@ async function init() {
   const settings = await getSettings();
   includeTimestampsEl.checked = settings.includeTimestamps;
   includeAiSummaryEl.checked = settings.includeAiSummary;
+  compactTriggerEl.checked = settings.compactTrigger;
   apiModeEl.value = settings.apiMode;
   accountIndexEl.value = String(settings.googleAccountIndex);
   defaultModeEl.value = settings.defaultTargetMode;
@@ -161,6 +163,10 @@ async function init() {
 
   includeAiSummaryEl.addEventListener('change', () => {
     persistChange({ includeAiSummary: Boolean(includeAiSummaryEl.checked) });
+  });
+
+  compactTriggerEl.addEventListener('change', () => {
+    persistChange({ compactTrigger: Boolean(compactTriggerEl.checked) });
   });
 
   apiModeEl.addEventListener('change', () => {

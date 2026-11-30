@@ -24,6 +24,7 @@
     gcpProjectId: '',
     includeTimestamps: true,
     includeAiSummary: true,
+    compactTrigger: false,
     lastUsedAiSummary: false,
     accountIndex: 0,
     accountEmail: null,
@@ -291,6 +292,23 @@
       .trigger-btn.active {
         border-color: var(--b2n-btn-active-border);
         color: var(--b2n-btn-active-text);
+      }
+      .trigger-btn.compact {
+        width: 30px;
+        height: 30px;
+        padding: 0;
+        gap: 0;
+        justify-content: center;
+        border-radius: 50%;
+      }
+      :host(.bili2nlm-floating) .trigger-btn.compact {
+        width: 40px;
+        height: 40px;
+        padding: 0;
+        border-radius: 50%;
+      }
+      .trigger-btn.compact .trigger-label {
+        display: none;
       }
       .trigger-icon {
         display: inline-flex;
@@ -576,12 +594,15 @@
     const triggerBtn = document.createElement('button');
     triggerBtn.type = 'button';
     triggerBtn.className = 'trigger-btn';
+    triggerBtn.title = '导入 NotebookLM';
+    triggerBtn.setAttribute('aria-label', '导入 NotebookLM');
 
     const iconSpan = document.createElement('span');
     iconSpan.className = 'trigger-icon';
     iconSpan.appendChild(createSvgIcon(15));
 
     const labelSpan = document.createElement('span');
+    labelSpan.className = 'trigger-label';
     labelSpan.textContent = '导入 NotebookLM';
     triggerBtn.appendChild(iconSpan);
     triggerBtn.appendChild(labelSpan);
@@ -877,6 +898,7 @@
     if (!ui) return;
 
     ui.triggerBtn.classList.toggle('active', state.panelOpen);
+    ui.triggerBtn.classList.toggle('compact', Boolean(state.compactTrigger));
     ui.panel.classList.toggle('open', state.panelOpen);
 
     if (state.apiMode === 'official') {
@@ -1032,6 +1054,7 @@
       state.gcpProjectId = settingsRes.settings.gcpProjectId || '';
       state.includeTimestamps = settingsRes.settings.includeTimestamps;
       state.includeAiSummary = settingsRes.settings.includeAiSummary !== false;
+      state.compactTrigger = Boolean(settingsRes.settings.compactTrigger);
       state.accountIndex = settingsRes.settings.googleAccountIndex;
       state.mode = settingsRes.settings.defaultTargetMode || 'existing';
       state.notebookHomeUrl = settingsRes.notebookHomeUrl;
@@ -1480,12 +1503,37 @@
     window.matchMedia?.('(prefers-color-scheme: dark)')?.addEventListener('change', syncThemeClass);
   }
 
+  function syncInitialButtonSettings() {
+    sendBgMessage({ action: 'GET_SETTINGS' })
+      .then((res) => {
+        if (!res?.ok || !res.settings) return;
+        state.compactTrigger = Boolean(res.settings.compactTrigger);
+        state.apiMode = res.settings.apiMode === 'official' ? 'official' : 'legacy';
+        state.gcpProjectId = res.settings.gcpProjectId || '';
+        renderUI();
+      })
+      .catch(() => {});
+  }
+
+  function startSettingsObserver() {
+    ext?.storage?.onChanged?.addListener((changes, areaName) => {
+      if (areaName && areaName !== 'local') return;
+      const next = changes?.bili2nlm_settings?.newValue;
+      if (!next || typeof next !== 'object') return;
+      state.compactTrigger = Boolean(next.compactTrigger);
+      renderUI();
+    });
+  }
+
   // 初始挂载（等待 B 站工具栏渲染，5 秒后仍未找到则启用右下角悬浮胶囊兜底）
   ensureMounted(false);
+  syncInitialButtonSettings();
   setTimeout(() => {
     ensureMounted(true);
     syncThemeClass();
+    renderUI();
   }, 5000);
   startSpaObserver();
   startThemeObserver();
+  startSettingsObserver();
 })();

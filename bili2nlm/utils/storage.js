@@ -10,6 +10,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   apiMode: 'legacy',
   includeTimestamps: true,
   includeAiSummary: true,
+  compactTrigger: false,
   googleAccountIndex: 0,
   defaultTargetMode: 'existing',
   gcpProjectId: '',
@@ -53,6 +54,10 @@ export function normalizeSettings(raw = {}) {
       typeof raw.includeAiSummary === 'boolean'
         ? raw.includeAiSummary
         : DEFAULT_SETTINGS.includeAiSummary,
+    compactTrigger:
+      typeof raw.compactTrigger === 'boolean'
+        ? raw.compactTrigger
+        : DEFAULT_SETTINGS.compactTrigger,
     googleAccountIndex: normalizeAccountIndex(raw.googleAccountIndex),
     defaultTargetMode:
       raw.defaultTargetMode === 'new' ? 'new' : DEFAULT_SETTINGS.defaultTargetMode,
