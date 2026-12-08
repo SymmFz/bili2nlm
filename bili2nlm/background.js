@@ -35,11 +35,16 @@ import {
   startOAuthLogin,
 } from './utils/official-auth.js';
 import {
+  extractPageFromTab,
+  handleContextMenuClick,
+  syncContextMenus,
+} from './utils/context-menus.js';
+import {
   getSettings,
   normalizeAccountIndex,
   saveSettings,
 } from './utils/storage.js';
-import { formatClippedPageDocument } from './utils/web-clipper.js';
+import { formatClippedPageDocument, parseBatchUrls } from './utils/web-clipper.js';
 
 const ext = globalThis.browser ?? globalThis.chrome;
 
@@ -69,7 +74,7 @@ async function ensureHostPermissionsOrError(origins, hintPrefix = '') {
   return {
     ok: false,
     errorCode: 'PERMISSION_REQUIRED',
-    errorMessage: `${label}，请点击浏览器右上角 Bili2NLM 扩展图标，点击「立即授权站点权限」后再重试。`,
+    errorMessage: `${label}，请点击浏览器右上角 Gemini Notebook Clipper 扩展图标，在「设置」中点击「立即授权站点权限」后再重试。`,
     details: { missingOrigins: permissions.missingOrigins },
   };
 }
@@ -115,10 +120,12 @@ async function recordLastNotebook(notebookId, notebookTitle) {
   const cleanId = String(notebookId || '').trim();
   const cleanTitle = String(notebookTitle || '').trim();
   if (!cleanId) return;
+  const resolvedTitle = cleanTitle || cleanId;
   await saveSettings({
     lastNotebookId: cleanId,
-    lastNotebookTitle: cleanTitle || cleanId,
+    lastNotebookTitle: resolvedTitle,
   });
+  await syncContextMenus(ext, resolvedTitle);
 }
 
 async function handleMessage(message) {
@@ -145,9 +152,21 @@ async function handleMessage(message) {
 
     case 'SAVE_SETTINGS': {
       const prev = await getSettings();
-      const next = await saveSettings(message?.settings || {});
-      if (prev.googleAccountIndex !== next.googleAccountIndex) {
+      const incoming = { ...(message?.settings || {}) };
+      const accountSwitched =
+        (typeof incoming.googleAccountIndex === 'number' &&
+          prev.googleAccountIndex !== incoming.googleAccountIndex) ||
+        (typeof incoming.apiMode === 'string' && prev.apiMode !== incoming.apiMode);
+
+      if (accountSwitched) {
         clearTokenCache();
+        incoming.lastNotebookId = '';
+        incoming.lastNotebookTitle = '';
+      }
+
+      const next = await saveSettings(incoming);
+      if (prev.lastNotebookTitle !== next.lastNotebookTitle || accountSwitched) {
+        await syncContextMenus(ext, next.lastNotebookTitle);
       }
       const [corePerms, authStatus] = await Promise.all([
         checkHostPermissions(getRequiredOriginsForSettings(next)),
@@ -223,10 +242,89 @@ async function handleMessage(message) {
     }
 
     case 'OPEN_OPTIONS': {
+      if (ext?.storage?.local) {
+        await ext.storage.local.set({ gnc_open_settings_once: true });
+      }
       if (ext?.runtime?.openOptionsPage) {
         await ext.runtime.openOptionsPage();
       }
       return { ok: true };
+    }
+
+    case 'EXTRACT_TAB_ARTICLE': {
+      try {
+        const article = await extractPageFromTab(ext, message.tabId);
+        return { ok: true, article };
+      } catch (err) {
+        return {
+          ok: false,
+          errorCode: 'SCRIPT_INJECT_FAILED',
+          errorMessage: err?.message || '无法从当前页面提取正文，请改用「网页链接（URL）」模式。',
+        };
+      }
+    }
+
+    case 'IMPORT_BATCH_URLS': {
+      const settings = await getSettings();
+      const permErr = await ensureHostPermissionsOrError(getNotebookOriginsForSettings(settings));
+      if (permErr) return permErr;
+      const accountIndex =
+        typeof message.accountIndex === 'number'
+          ? normalizeAccountIndex(message.accountIndex)
+          : settings.googleAccountIndex;
+
+      const parsed = parseBatchUrls(message.urls || '');
+      if (parsed.valid.length === 0) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION',
+          errorMessage: '未识别到有效的 http/https 链接，请每行输入一个完整链接。',
+        };
+      }
+
+      const target = await resolveTargetNotebook(
+        { ...message, sourceTitle: `批量网页导入 (${parsed.valid.length})` },
+        settings,
+        accountIndex,
+        `批量网页导入 (${parsed.valid.length})`
+      );
+
+      let succeeded = 0;
+      const failed = [];
+      let lastUrl = '';
+
+      for (const item of parsed.valid) {
+        try {
+          const res = await addUrlSourceByMode(target.notebookId, item.normalizedUrl, settings, {
+            accountIndex,
+            waitForActive: false,
+          });
+          succeeded += 1;
+          lastUrl = res.url || lastUrl;
+        } catch (err) {
+          failed.push({
+            url: item.url,
+            errorMessage: err?.message || '导入失败',
+          });
+        }
+      }
+
+      if (succeeded > 0) {
+        await recordLastNotebook(target.notebookId, target.notebookTitle);
+      }
+
+      return {
+        ok: succeeded > 0,
+        apiMode: settings.apiMode,
+        total: parsed.valid.length,
+        succeeded,
+        invalidCount: parsed.invalid.length,
+        failed,
+        notebookId: target.notebookId,
+        notebookUrl: lastUrl || getNotebookHomeUrlForSettings(settings, accountIndex),
+        createdNotebook: target.createdNotebook,
+        errorMessage: succeeded === 0 ? failed[0]?.errorMessage || '批量导入失败' : '',
+      };
     }
 
     case 'GET_VIDEO_INFO': {
@@ -518,8 +616,31 @@ ext.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   handleMessage(message)
     .then((res) => sendResponse(res))
     .catch((err) => {
-      console.error('[Bili2NLM background]', message?.action, err);
+      console.error('[GNC background]', message?.action, err);
       sendResponse(serializeError(err));
     });
   return true;
+});
+
+async function initMenusFromStorage() {
+  const settings = await getSettings();
+  await syncContextMenus(ext, settings.lastNotebookTitle);
+}
+
+ext.runtime.onInstalled?.addListener(() => {
+  initMenusFromStorage().catch(() => {});
+});
+ext.runtime.onStartup?.addListener(() => {
+  initMenusFromStorage().catch(() => {});
+});
+initMenusFromStorage().catch(() => {});
+
+ext.contextMenus?.onClicked?.addListener((info, tab) => {
+  handleContextMenuClick(ext, info, tab, {
+    getSettings,
+    importUrl: (payload) => handleMessage({ action: 'IMPORT_URL', ...payload }),
+    importClippedText: (payload) => handleMessage({ action: 'IMPORT_CLIPPED_TEXT', ...payload }),
+  }).catch((err) => {
+    console.error('[GNC contextMenu]', err);
+  });
 });

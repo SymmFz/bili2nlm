@@ -269,7 +269,7 @@ export async function getValidAuthContext(settings, { allowSilentRefresh = true 
   if (!projectId) {
     throw new NotebookLMError(
       'CONFIG_REQUIRED',
-      '请先在 Bili2NLM 设置中填写 Google Cloud Project ID，并在该项目中启用 notebook.googleapis.com。'
+      '请先在 Gemini Notebook Clipper 设置中填写 Google Cloud Project ID，并在该项目中启用 notebook.googleapis.com。'
     );
   }
 

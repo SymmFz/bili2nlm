@@ -10,8 +10,14 @@ import {
   normalizeApiMode,
   saveSettings,
 } from '../utils/storage.js';
+import { initClipTab } from './popup-clip.js';
 
 const ext = globalThis.browser ?? globalThis.chrome;
+
+const tabClipBtn = document.getElementById('tab-clip-btn');
+const tabSettingsBtn = document.getElementById('tab-settings-btn');
+const panelClipEl = document.getElementById('panel-clip');
+const panelSettingsEl = document.getElementById('panel-settings');
 
 const includeTimestampsEl = document.getElementById('include-timestamps');
 const includeAiSummaryEl = document.getElementById('include-ai-summary');
@@ -41,6 +47,24 @@ const grantPermBtnEl = document.getElementById('grant-perm-btn');
 
 let saveTimer = null;
 let inputSaveTimer = null;
+let cachedSettings = null;
+let clipTabCtrl = null;
+let needReloadClipNotebooks = false;
+
+function switchMainTab(tabName) {
+  const isSettings = tabName === 'settings';
+  tabClipBtn.classList.toggle('active', !isSettings);
+  tabSettingsBtn.classList.toggle('active', isSettings);
+  tabClipBtn.setAttribute('aria-selected', String(!isSettings));
+  tabSettingsBtn.setAttribute('aria-selected', String(isSettings));
+  panelClipEl.classList.toggle('hidden', isSettings);
+  panelSettingsEl.classList.toggle('hidden', !isSettings);
+
+  if (!isSettings && needReloadClipNotebooks && clipTabCtrl) {
+    needReloadClipNotebooks = false;
+    clipTabCtrl.onSettingsUpdated(cachedSettings, { reloadNotebooks: true });
+  }
+}
 
 function showSavedFeedback(text = '已同步保存') {
   saveStatusEl.textContent = text;
@@ -77,24 +101,20 @@ function renderAuthStatus(authStatus) {
     oauthLogoutBtnEl.disabled = !authStatus?.authenticated;
     return;
   }
-
   if (authStatus.authenticated) {
     officialAuthStatusEl.classList.add('ok');
     const sourceLabel = authStatus.authSource === 'manual' ? '手动 Token' : 'OAuth';
-    const ttlHint =
-      authStatus.remainingMinutes > 0 ? ` · 约 ${authStatus.remainingMinutes} 分钟` : '';
+    const ttlHint = authStatus.remainingMinutes > 0 ? ` · 约 ${authStatus.remainingMinutes} 分钟` : '';
     officialAuthStatusEl.textContent = `已授权 (${sourceLabel}${ttlHint})`;
     oauthLogoutBtnEl.disabled = false;
     return;
   }
-
   if (authStatus.expired) {
     officialAuthStatusEl.classList.add('warn');
     officialAuthStatusEl.textContent = '令牌已过期，请重新授权';
     oauthLogoutBtnEl.disabled = false;
     return;
   }
-
   officialAuthStatusEl.classList.add('idle');
   officialAuthStatusEl.textContent = '未授权';
   oauthLogoutBtnEl.disabled = true;
@@ -110,8 +130,9 @@ async function refreshPermissionBanner() {
   }
 }
 
-async function persistChange(partial) {
+async function persistChange(partial, { reloadClipNotebooks = false } = {}) {
   const saved = await saveSettings(partial);
+  cachedSettings = saved;
   updateModeVisibility(saved);
   let authStatus = null;
   try {
@@ -125,6 +146,10 @@ async function persistChange(partial) {
   }
   renderAuthStatus(authStatus);
   showSavedFeedback();
+  if (reloadClipNotebooks) {
+    needReloadClipNotebooks = true;
+  }
+  clipTabCtrl?.onSettingsUpdated(saved, { reloadNotebooks: false });
   return saved;
 }
 
@@ -140,6 +165,8 @@ function scheduleTextPersist() {
 
 async function init() {
   const settings = await getSettings();
+  cachedSettings = settings;
+
   includeTimestampsEl.checked = settings.includeTimestamps;
   includeAiSummaryEl.checked = settings.includeAiSummary;
   compactTriggerEl.checked = settings.compactTrigger;
@@ -152,40 +179,48 @@ async function init() {
   oauthRedirectUriEl.value = getOAuthRedirectUri() || '需先授予 identity 权限后查看';
 
   updateModeVisibility(settings);
-  const initialAuthStatus = await getAuthStatusSummary(settings);
-  renderAuthStatus(initialAuthStatus);
-
+  renderAuthStatus(await getAuthStatusSummary(settings));
   await refreshPermissionBanner();
+
+  clipTabCtrl = initClipTab({
+    getCachedSettings: () => cachedSettings,
+    persistSettings: (partial) => persistChange(partial),
+    onNeedSettings: () => switchMainTab('settings'),
+  });
+
+  if (ext?.storage?.local) {
+    const flagRes = await ext.storage.local.get('gnc_open_settings_once');
+    if (flagRes?.gnc_open_settings_once) {
+      await ext.storage.local.remove('gnc_open_settings_once');
+      switchMainTab('settings');
+    }
+  }
+
+  tabClipBtn.addEventListener('click', () => switchMainTab('clip'));
+  tabSettingsBtn.addEventListener('click', () => switchMainTab('settings'));
 
   includeTimestampsEl.addEventListener('change', () => {
     persistChange({ includeTimestamps: Boolean(includeTimestampsEl.checked) });
   });
-
   includeAiSummaryEl.addEventListener('change', () => {
     persistChange({ includeAiSummary: Boolean(includeAiSummaryEl.checked) });
   });
-
   compactTriggerEl.addEventListener('change', () => {
     persistChange({ compactTrigger: Boolean(compactTriggerEl.checked) });
   });
-
   apiModeEl.addEventListener('change', () => {
     showAuthFeedback('');
-    persistChange({ apiMode: normalizeApiMode(apiModeEl.value) });
+    persistChange({ apiMode: normalizeApiMode(apiModeEl.value) }, { reloadClipNotebooks: true });
   });
-
   accountIndexEl.addEventListener('change', () => {
-    persistChange({
-      googleAccountIndex: normalizeAccountIndex(accountIndexEl.value),
-    });
+    persistChange(
+      { googleAccountIndex: normalizeAccountIndex(accountIndexEl.value) },
+      { reloadClipNotebooks: true }
+    );
   });
-
   defaultModeEl.addEventListener('change', () => {
-    persistChange({
-      defaultTargetMode: defaultModeEl.value === 'new' ? 'new' : 'existing',
-    });
+    persistChange({ defaultTargetMode: defaultModeEl.value === 'new' ? 'new' : 'existing' });
   });
-
   waitSourceActiveEl.addEventListener('change', () => {
     persistChange({ waitForSourceActive: Boolean(waitSourceActiveEl.checked) });
   });
@@ -205,7 +240,6 @@ async function init() {
       showAuthFeedback('请先填写 OAuth Client ID（Web 应用），或展开下方使用手动 Token。');
       return;
     }
-
     oauthLoginBtnEl.disabled = true;
     oauthLoginBtnEl.textContent = '授权中...';
     try {
@@ -219,6 +253,7 @@ async function init() {
         return;
       }
       renderAuthStatus(res.authStatus);
+      needReloadClipNotebooks = true;
       showSavedFeedback('Google 账号已授权');
     } catch (err) {
       showAuthFeedback(err?.message || '发起 Google 授权失败');
@@ -234,6 +269,7 @@ async function init() {
       const res = await ext.runtime.sendMessage({ action: 'SIGN_OUT_OFFICIAL' });
       if (res?.ok) {
         renderAuthStatus(res.authStatus);
+        needReloadClipNotebooks = true;
         showSavedFeedback('已退出授权');
       }
     } catch (err) {
@@ -264,7 +300,6 @@ async function init() {
       showAuthFeedback('请输入 Bearer Token。');
       return;
     }
-
     try {
       const res = await ext.runtime.sendMessage({
         action: 'SAVE_MANUAL_TOKEN',
@@ -277,6 +312,7 @@ async function init() {
       }
       manualTokenInputEl.value = '';
       renderAuthStatus(res.authStatus);
+      needReloadClipNotebooks = true;
       showSavedFeedback('手动 Token 已保存');
     } catch (err) {
       showAuthFeedback(err?.message || '保存手动 Token 失败');
@@ -289,7 +325,7 @@ async function init() {
       await ext.permissions.request({ origins: ALL_HOST_ORIGINS });
       await refreshPermissionBanner();
     } catch (err) {
-      console.error('[Bili2NLM popup] permission request failed', err);
+      console.error('[GNC popup] permission request failed', err);
     }
   });
 }

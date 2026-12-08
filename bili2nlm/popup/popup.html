@@ -3,168 +3,224 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Bili2NLM 偏好设置</title>
+    <title>Gemini Notebook Clipper</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
     <main class="popup-container">
-      <header class="header">
-        <img src="../icons/icon-48.png" alt="Bili2NLM" class="logo" />
-        <div>
-          <h1 class="title">Bili2NLM 设置</h1>
-          <p class="subtitle">B 站字幕与 AI 总结一键导入 Google NotebookLM</p>
+      <header class="top-bar">
+        <div class="brand-wrap">
+          <img src="../icons/icon-48.png" alt="Gemini Notebook Clipper" class="logo" />
+          <div class="brand-text">
+            <h1 class="title">Gemini Notebook Clipper</h1>
+            <p class="subtitle">网页 / YouTube / B 站一键剪藏</p>
+          </div>
+        </div>
+        <div class="top-tabs" role="tablist">
+          <button id="tab-clip-btn" type="button" class="top-tab active" role="tab" aria-selected="true">剪藏</button>
+          <button id="tab-settings-btn" type="button" class="top-tab" role="tab" aria-selected="false">设置</button>
         </div>
       </header>
 
       <section id="permission-banner" class="permission-banner hidden">
-        <p class="perm-text">扩展尚未获得 B 站、音频 CDN 或 NotebookLM 全部站点权限，可能影响提取或音频兜底导入。</p>
+        <p class="perm-text">扩展尚未获得全部站点权限，可能影响部分网站或音频导入。</p>
         <button id="grant-perm-btn" type="button" class="perm-btn">立即授权站点权限</button>
       </section>
 
-      <section class="card">
-        <label class="toggle-row" for="include-timestamps">
-          <div class="toggle-info">
-            <span class="label-title">保留字幕时间戳</span>
-            <span class="label-desc">开启输出 [MM:SS] / [HH:MM:SS]，关闭输出纯段落文本</span>
+      <!-- 剪藏 Tab（默认） -->
+      <section id="panel-clip" class="tab-panel">
+        <div class="card compact-card">
+          <div class="page-head">
+            <span id="clip-page-badge" class="page-badge">普通网页</span>
+            <span id="clip-engine-badge" class="engine-badge">账号 #0</span>
           </div>
-          <input id="include-timestamps" type="checkbox" class="checkbox" />
-        </label>
+          <div id="clip-page-title" class="page-title">正在读取当前页面...</div>
+          <div id="clip-page-url" class="page-url"></div>
 
-        <label class="toggle-row" for="include-ai-summary">
-          <div class="toggle-info">
-            <span class="label-title">附带 B 站官方 AI 总结</span>
-            <span class="label-desc">将视频摘要与分段大纲合并写入同一来源顶部（可随时关闭）</span>
+          <div id="clip-web-mode-row" class="segmented-row hidden">
+            <button id="clip-mode-url" type="button" class="seg-btn active">网页链接（URL）</button>
+            <button id="clip-mode-article" type="button" class="seg-btn">网页正文（Markdown）</button>
           </div>
-          <input id="include-ai-summary" type="checkbox" class="checkbox" />
-        </label>
+        </div>
 
-        <label class="toggle-row" for="compact-trigger">
-          <div class="toggle-info">
-            <span class="label-title">工具栏紧凑图标</span>
-            <span class="label-desc">隐藏视频下方按钮文字，仅保留图标</span>
+        <div class="card compact-card">
+          <div class="section-head">
+            <span class="label-title">目标笔记本</span>
+            <button id="clip-refresh-btn" type="button" class="mini-icon-btn" title="刷新笔记本列表">↻</button>
           </div>
-          <input id="compact-trigger" type="checkbox" class="checkbox" />
-        </label>
+
+          <div class="segmented-row">
+            <button id="clip-target-existing" type="button" class="seg-btn active">已有笔记本</button>
+            <button id="clip-target-new" type="button" class="seg-btn">新建笔记本</button>
+          </div>
+
+          <div id="clip-existing-group" class="field-group">
+            <input id="clip-notebook-filter" type="text" class="text-input" placeholder="搜索笔记本名称..." />
+            <select id="clip-notebook-select" class="select"></select>
+          </div>
+
+          <div id="clip-new-group" class="field-group hidden">
+            <input id="clip-new-title" type="text" class="text-input" placeholder="输入新建笔记本名称" />
+          </div>
+
+          <button id="clip-submit-btn" type="button" class="clip-primary-btn">导入当前页</button>
+
+          <div id="clip-status-box" class="clip-status hidden">
+            <span id="clip-status-text"></span>
+            <div id="clip-status-actions" class="clip-status-actions"></div>
+          </div>
+        </div>
+
+        <details id="manual-clip-details" class="setup-guide">
+          <summary class="guide-summary">手动粘贴文本 / 批量导入 URL</summary>
+          <div class="guide-body">
+            <div class="segmented-row">
+              <button id="manual-tab-text" type="button" class="seg-btn active">粘贴文本笔记</button>
+              <button id="manual-tab-batch" type="button" class="seg-btn">批量 URL</button>
+            </div>
+
+            <div id="manual-text-pane" class="field-group">
+              <input id="manual-text-title" type="text" class="text-input" placeholder="来源标题（可选）" />
+              <textarea id="manual-text-body" class="textarea" rows="4" placeholder="粘贴笔记、文章摘录或 Markdown 内容..."></textarea>
+              <button id="manual-text-submit" type="button" class="btn-primary">导入文本笔记</button>
+            </div>
+
+            <div id="manual-batch-pane" class="field-group hidden">
+              <textarea id="manual-batch-urls" class="textarea mono" rows="4" placeholder="每行输入一个 http/https 或 YouTube 链接..."></textarea>
+              <span id="manual-batch-hint" class="label-desc">已识别 0 条有效链接</span>
+              <button id="manual-batch-submit" type="button" class="btn-primary">批量导入 URL</button>
+            </div>
+          </div>
+        </details>
       </section>
 
-      <section class="card">
-        <label class="field-group" for="api-mode">
-          <span class="label-title">接口模式（API 引擎）</span>
-          <span class="label-desc">默认使用旧版 Cookie 接口；也可切换为 Google 官方 Gemini Notebook API</span>
-          <select id="api-mode" class="select">
-            <option value="legacy">旧版接口（浏览器 Cookie，默认免配置）</option>
-            <option value="official">Google 官方 Gemini Notebook API（OAuth）</option>
-          </select>
-        </label>
+      <!-- 设置 Tab -->
+      <section id="panel-settings" class="tab-panel hidden">
+        <section class="card">
+          <label class="toggle-row" for="include-timestamps">
+            <div class="toggle-info">
+              <span class="label-title">保留字幕时间戳</span>
+              <span class="label-desc">开启输出 [MM:SS] / [HH:MM:SS]，关闭输出纯段落文本</span>
+            </div>
+            <input id="include-timestamps" type="checkbox" class="checkbox" />
+          </label>
 
-        <div id="legacy-config-group" class="mode-group">
-          <label class="field-group" for="account-index">
-            <span class="label-title">Google 多账号槽位</span>
-            <span class="label-desc">对应 NotebookLM 登录路径（默认 / 即 authuser=0）</span>
-            <select id="account-index" class="select">
-              <option value="0">账号 #0（默认 /）</option>
-              <option value="1">账号 #1（authuser=1）</option>
-              <option value="2">账号 #2（authuser=2）</option>
-              <option value="3">账号 #3（authuser=3）</option>
-              <option value="4">账号 #4（authuser=4）</option>
-              <option value="5">账号 #5（authuser=5）</option>
-              <option value="6">账号 #6（authuser=6）</option>
-              <option value="7">账号 #7（authuser=7）</option>
-              <option value="8">账号 #8（authuser=8）</option>
-              <option value="9">账号 #9（authuser=9）</option>
+          <label class="toggle-row" for="include-ai-summary">
+            <div class="toggle-info">
+              <span class="label-title">附带 B 站官方 AI 总结</span>
+              <span class="label-desc">将视频摘要与分段大纲合并写入同一来源顶部（可随时关闭）</span>
+            </div>
+            <input id="include-ai-summary" type="checkbox" class="checkbox" />
+          </label>
+
+          <label class="toggle-row" for="compact-trigger">
+            <div class="toggle-info">
+              <span class="label-title">工具栏紧凑图标</span>
+              <span class="label-desc">隐藏 B 站 / YouTube 视频下方按钮文字，仅保留图标</span>
+            </div>
+            <input id="compact-trigger" type="checkbox" class="checkbox" />
+          </label>
+        </section>
+
+        <section class="card">
+          <label class="field-group" for="api-mode">
+            <span class="label-title">接口模式（API 引擎）</span>
+            <span class="label-desc">默认使用旧版 Cookie 接口；也可切换为 Google 官方 Gemini Notebook API</span>
+            <select id="api-mode" class="select">
+              <option value="legacy">旧版接口（浏览器 Cookie，默认免配置）</option>
+              <option value="official">Google 官方 Gemini Notebook API（OAuth）</option>
             </select>
           </label>
-        </div>
 
-        <div id="official-config-group" class="mode-group hidden">
-          <div class="auth-status-row">
-            <span class="label-title">官方 API 授权状态</span>
-            <span id="official-auth-status" class="auth-status-pill idle">未授权</span>
-          </div>
-          <p id="official-auth-feedback" class="auth-feedback hidden"></p>
-
-          <label class="field-group" for="gcp-project-id">
-            <span class="label-title">Google Cloud Project ID</span>
-            <input
-              id="gcp-project-id"
-              type="text"
-              class="text-input"
-              placeholder="例如：my-notebook-project"
-              autocomplete="off"
-              spellcheck="false"
-            />
-          </label>
-
-          <label class="field-group" for="oauth-client-id">
-            <span class="label-title">OAuth Client ID（Web 应用）</span>
-            <input
-              id="oauth-client-id"
-              type="text"
-              class="text-input"
-              placeholder="xxxxxx.apps.googleusercontent.com"
-              autocomplete="off"
-              spellcheck="false"
-            />
-          </label>
-
-          <div class="btn-row">
-            <button id="oauth-login-btn" type="button" class="btn-primary">连接 Google 账号</button>
-            <button id="oauth-logout-btn" type="button" class="btn-secondary">退出授权</button>
+          <div id="legacy-config-group" class="mode-group">
+            <label class="field-group" for="account-index">
+              <span class="label-title">Google 多账号槽位</span>
+              <span class="label-desc">对应 Gemini Notebook 登录路径（默认 / 即 authuser=0）</span>
+              <select id="account-index" class="select">
+                <option value="0">账号 #0（默认 /）</option>
+                <option value="1">账号 #1（authuser=1）</option>
+                <option value="2">账号 #2（authuser=2）</option>
+                <option value="3">账号 #3（authuser=3）</option>
+                <option value="4">账号 #4（authuser=4）</option>
+                <option value="5">账号 #5（authuser=5）</option>
+                <option value="6">账号 #6（authuser=6）</option>
+                <option value="7">账号 #7（authuser=7）</option>
+                <option value="8">账号 #8（authuser=8）</option>
+                <option value="9">账号 #9（authuser=9）</option>
+              </select>
+            </label>
           </div>
 
-          <label class="toggle-row" for="wait-source-active">
-            <div class="toggle-info">
-              <span class="label-title">导入后等待索引完成（ACTIVE）</span>
-              <span class="label-desc">轮询来源入库状态，关闭则提交后立即返回</span>
+          <div id="official-config-group" class="mode-group hidden">
+            <div class="auth-status-row">
+              <span class="label-title">官方 API 授权状态</span>
+              <span id="official-auth-status" class="auth-status-pill idle">未授权</span>
             </div>
-            <input id="wait-source-active" type="checkbox" class="checkbox" />
+            <p id="official-auth-feedback" class="auth-feedback hidden"></p>
+
+            <label class="field-group" for="gcp-project-id">
+              <span class="label-title">Google Cloud Project ID</span>
+              <input id="gcp-project-id" type="text" class="text-input" placeholder="例如：my-notebook-project" autocomplete="off" spellcheck="false" />
+            </label>
+
+            <label class="field-group" for="oauth-client-id">
+              <span class="label-title">OAuth Client ID（Web 应用）</span>
+              <input id="oauth-client-id" type="text" class="text-input" placeholder="xxxxxx.apps.googleusercontent.com" autocomplete="off" spellcheck="false" />
+            </label>
+
+            <div class="btn-row">
+              <button id="oauth-login-btn" type="button" class="btn-primary">连接 Google 账号</button>
+              <button id="oauth-logout-btn" type="button" class="btn-secondary">退出授权</button>
+            </div>
+
+            <label class="toggle-row" for="wait-source-active">
+              <div class="toggle-info">
+                <span class="label-title">导入后等待索引完成（ACTIVE）</span>
+                <span class="label-desc">轮询来源入库状态，关闭则提交后立即返回</span>
+              </div>
+              <input id="wait-source-active" type="checkbox" class="checkbox" />
+            </label>
+
+            <details class="setup-guide">
+              <summary class="guide-summary">配置引导与手动 Token（gcloud 调试）</summary>
+              <div class="guide-body">
+                <div class="field-group">
+                  <span class="label-desc">扩展 Redirect URI（填入 GCP OAuth 授权重定向 URI）</span>
+                  <div class="redirect-row">
+                    <input id="oauth-redirect-uri" type="text" class="text-input mono" readonly />
+                    <button id="copy-redirect-btn" type="button" class="btn-mini">复制</button>
+                  </div>
+                </div>
+                <ol class="guide-steps">
+                  <li>在 GCP 项目中启用 <code>notebook.googleapis.com</code>；</li>
+                  <li>创建 Web 应用 OAuth 客户端并添加上方 Redirect URI；</li>
+                  <li>Public Preview 目前仅支持<strong>个人 Google 账号</strong>（暂不支持 Workspace）。</li>
+                </ol>
+                <div class="field-group">
+                  <span class="label-desc">或粘贴 gcloud Bearer Token（跳过 OAuth 客户端配置）</span>
+                  <div class="redirect-row">
+                    <input id="manual-token-input" type="password" class="text-input mono" placeholder="ya29.a0..." autocomplete="off" />
+                    <button id="save-manual-token-btn" type="button" class="btn-mini">保存</button>
+                  </div>
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <label class="field-group" for="default-mode">
+            <span class="label-title">默认导入目标</span>
+            <select id="default-mode" class="select">
+              <option value="existing">导入到已有笔记本</option>
+              <option value="new">新建笔记本并导入</option>
+            </select>
           </label>
-
-          <details class="setup-guide">
-            <summary class="guide-summary">配置引导与手动 Token（gcloud 调试）</summary>
-            <div class="guide-body">
-              <div class="field-group">
-                <span class="label-desc">扩展 Redirect URI（填入 GCP OAuth 授权重定向 URI）</span>
-                <div class="redirect-row">
-                  <input id="oauth-redirect-uri" type="text" class="text-input mono" readonly />
-                  <button id="copy-redirect-btn" type="button" class="btn-mini">复制</button>
-                </div>
-              </div>
-              <ol class="guide-steps">
-                <li>在 GCP 项目中启用 <code>notebook.googleapis.com</code>；</li>
-                <li>创建 Web 应用 OAuth 客户端并添加上方 Redirect URI；</li>
-                <li>Public Preview 目前仅支持<strong>个人 Google 账号</strong>（暂不支持 Workspace）。</li>
-              </ol>
-              <div class="field-group">
-                <span class="label-desc">或粘贴 gcloud Bearer Token（跳过 OAuth 客户端配置）</span>
-                <div class="redirect-row">
-                  <input
-                    id="manual-token-input"
-                    type="password"
-                    class="text-input mono"
-                    placeholder="ya29.a0..."
-                    autocomplete="off"
-                  />
-                  <button id="save-manual-token-btn" type="button" class="btn-mini">保存</button>
-                </div>
-              </div>
-            </div>
-          </details>
-        </div>
-
-        <label class="field-group" for="default-mode">
-          <span class="label-title">默认导入目标</span>
-          <select id="default-mode" class="select">
-            <option value="existing">导入到已有笔记本</option>
-            <option value="new">新建笔记本并导入</option>
-          </select>
-        </label>
+        </section>
       </section>
 
       <footer class="footer">
         <span id="save-status" class="save-status">已同步保存</span>
         <a id="open-nlm-link" class="nlm-link" href="https://notebook.google.com/" target="_blank" rel="noopener noreferrer">
-          打开 NotebookLM ↗
+          打开 Gemini Notebook ↗
         </a>
       </footer>
     </main>
