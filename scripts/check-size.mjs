@@ -6,9 +6,7 @@ const TARGET_DIR = join(ROOT, 'bili2nlm');
 const MAX_BYTES = 35 * 1024;
 const MAX_LINES = 750;
 const EXTS = new Set(['.js', '.css', '.html']);
-
-// M2 拆分公共样式与浮层后移除此豁免
-const TEMP_EXEMPT = new Set(['bili2nlm/content.js']);
+const TEMP_EXEMPT = new Set();
 
 function walk(dir, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

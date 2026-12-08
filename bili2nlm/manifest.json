@@ -24,6 +24,7 @@
     "*://*.bilivideo.com/*",
     "*://*.bilivideo.cn/*",
     "*://*.akamaized.net/*",
+    "*://*.youtube.com/*",
     "https://notebooklm.google.com/*",
     "https://notebook.google.com/*",
     "https://notebook.googleapis.com/*"
@@ -44,7 +45,12 @@
   "content_scripts": [
     {
       "matches": ["https://www.bilibili.com/video/*"],
-      "js": ["content.js"],
+      "js": ["ui/overlay-styles.js", "ui/clipper-ui.js", "content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["*://*.youtube.com/*"],
+      "js": ["ui/overlay-styles.js", "ui/clipper-ui.js", "youtube.js"],
       "run_at": "document_idle"
     }
   ],

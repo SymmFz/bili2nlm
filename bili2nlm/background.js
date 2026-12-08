@@ -17,8 +17,10 @@ import {
 import {
   ALL_HOST_ORIGINS,
   addTextSourceByMode,
+  addUrlSourceByMode,
   createNotebookByMode,
   getNotebookHomeUrlForSettings,
+  getNotebookOriginsForSettings,
   getRequiredOriginsForSettings,
   isOfficialApiMode,
   listNotebooksByMode,
@@ -37,6 +39,7 @@ import {
   normalizeAccountIndex,
   saveSettings,
 } from './utils/storage.js';
+import { formatClippedPageDocument } from './utils/web-clipper.js';
 
 const ext = globalThis.browser ?? globalThis.chrome;
 
@@ -86,6 +89,36 @@ function serializeError(err) {
     errorMessage: err?.message || String(err),
     details: {},
   };
+}
+
+async function resolveTargetNotebook(message, settings, accountIndex, fallbackNewTitle = '新建笔记本') {
+  if (message.mode === 'new') {
+    const newTitle =
+      String(message.newNotebookTitle || '').trim() ||
+      String(message.sourceTitle || '').trim() ||
+      fallbackNewTitle;
+    const createdNotebook = await createNotebookByMode(newTitle, settings, { accountIndex });
+    return {
+      notebookId: createdNotebook.id,
+      notebookTitle: createdNotebook.title,
+      createdNotebook,
+    };
+  }
+  return {
+    notebookId: message.notebookId,
+    notebookTitle: String(message.notebookTitle || '').trim(),
+    createdNotebook: null,
+  };
+}
+
+async function recordLastNotebook(notebookId, notebookTitle) {
+  const cleanId = String(notebookId || '').trim();
+  const cleanTitle = String(notebookTitle || '').trim();
+  if (!cleanId) return;
+  await saveSettings({
+    lastNotebookId: cleanId,
+    lastNotebookTitle: cleanTitle || cleanId,
+  });
 }
 
 async function handleMessage(message) {
@@ -210,7 +243,7 @@ async function handleMessage(message) {
 
     case 'LIST_NOTEBOOKS': {
       const settings = await getSettings();
-      const permErr = await ensureHostPermissionsOrError(getRequiredOriginsForSettings(settings));
+      const permErr = await ensureHostPermissionsOrError(getNotebookOriginsForSettings(settings));
       if (permErr) return permErr;
       const accountIndex =
         typeof message.accountIndex === 'number'
@@ -293,32 +326,23 @@ async function handleMessage(message) {
 
     case 'UPLOAD_TO_NOTEBOOKLM': {
       const settings = await getSettings();
-      const permErr = await ensureHostPermissionsOrError(getRequiredOriginsForSettings(settings));
+      const permErr = await ensureHostPermissionsOrError(getNotebookOriginsForSettings(settings));
       if (permErr) return permErr;
       const accountIndex =
         typeof message.accountIndex === 'number'
           ? normalizeAccountIndex(message.accountIndex)
           : settings.googleAccountIndex;
 
-      let targetNotebookId = message.notebookId;
-      let createdNotebook = null;
-
-      if (message.mode === 'new') {
-        const newTitle =
-          String(message.newNotebookTitle || '').trim() ||
-          String(message.sourceTitle || '').trim() ||
-          'B站视频笔记';
-        createdNotebook = await createNotebookByMode(newTitle, settings, { accountIndex });
-        targetNotebookId = createdNotebook.id;
-      }
+      const target = await resolveTargetNotebook(message, settings, accountIndex, 'B站视频笔记');
 
       const uploadResult = await addTextSourceByMode(
-        targetNotebookId,
+        target.notebookId,
         message.sourceTitle,
         message.content,
         settings,
         { accountIndex }
       );
+      await recordLastNotebook(uploadResult.notebookId, target.notebookTitle);
 
       return {
         ok: true,
@@ -327,7 +351,98 @@ async function handleMessage(message) {
         notebookUrl: uploadResult.url,
         sourceTitle: uploadResult.sourceTitle,
         sourceState: uploadResult.sourceState || 'ACTIVE',
-        createdNotebook,
+        createdNotebook: target.createdNotebook,
+      };
+    }
+
+    case 'IMPORT_URL': {
+      const settings = await getSettings();
+      const permErr = await ensureHostPermissionsOrError(getNotebookOriginsForSettings(settings));
+      if (permErr) return permErr;
+      const accountIndex =
+        typeof message.accountIndex === 'number'
+          ? normalizeAccountIndex(message.accountIndex)
+          : settings.googleAccountIndex;
+
+      const fallbackTitle = String(message.title || message.url || '网页剪藏').trim();
+      const target = await resolveTargetNotebook(
+        { ...message, sourceTitle: fallbackTitle },
+        settings,
+        accountIndex,
+        fallbackTitle
+      );
+
+      const uploadResult = await addUrlSourceByMode(
+        target.notebookId,
+        message.url,
+        settings,
+        {
+          displayName: String(message.title || '').trim(),
+          accountIndex,
+        }
+      );
+      await recordLastNotebook(uploadResult.notebookId, target.notebookTitle);
+
+      return {
+        ok: true,
+        apiMode: settings.apiMode,
+        notebookId: uploadResult.notebookId,
+        notebookUrl: uploadResult.url,
+        sourceTitle: uploadResult.sourceTitle,
+        sourceUrl: uploadResult.sourceUrl,
+        isYouTube: uploadResult.isYouTube,
+        sourceState: uploadResult.sourceState || 'ACTIVE',
+        createdNotebook: target.createdNotebook,
+      };
+    }
+
+    case 'IMPORT_CLIPPED_TEXT': {
+      const settings = await getSettings();
+      const permErr = await ensureHostPermissionsOrError(getNotebookOriginsForSettings(settings));
+      if (permErr) return permErr;
+      const accountIndex =
+        typeof message.accountIndex === 'number'
+          ? normalizeAccountIndex(message.accountIndex)
+          : settings.googleAccountIndex;
+
+      const targetFormat = isOfficialApiMode(settings) ? 'markdown' : 'plain';
+      const sourceTitle =
+        String(message.sourceTitle || message.title || '').trim() || '网页剪藏';
+      const content =
+        typeof message.content === 'string' && message.content.trim()
+          ? message.content.trim()
+          : formatClippedPageDocument({
+              title: sourceTitle,
+              url: message.url || '',
+              bodyMarkdown: message.bodyMarkdown || '',
+              selectionText: message.selectionText || '',
+              targetFormat,
+            });
+
+      const target = await resolveTargetNotebook(
+        { ...message, sourceTitle },
+        settings,
+        accountIndex,
+        sourceTitle
+      );
+
+      const uploadResult = await addTextSourceByMode(
+        target.notebookId,
+        sourceTitle,
+        content,
+        settings,
+        { accountIndex }
+      );
+      await recordLastNotebook(uploadResult.notebookId, target.notebookTitle);
+
+      return {
+        ok: true,
+        apiMode: settings.apiMode,
+        notebookId: uploadResult.notebookId,
+        notebookUrl: uploadResult.url,
+        sourceTitle: uploadResult.sourceTitle,
+        sourceState: uploadResult.sourceState || 'ACTIVE',
+        createdNotebook: target.createdNotebook,
       };
     }
 
@@ -354,6 +469,7 @@ async function handleMessage(message) {
       const audioData = await downloadAudioBuffer(audioStream);
 
       let targetNotebookId = message.notebookId;
+      let targetNotebookTitle = String(message.notebookTitle || '').trim();
       let createdNotebook = null;
       if (message.mode === 'new') {
         const newTitle =
@@ -362,6 +478,7 @@ async function handleMessage(message) {
           sourceTitle;
         createdNotebook = await createNotebookByMode(newTitle, settings, { accountIndex });
         targetNotebookId = createdNotebook.id;
+        targetNotebookTitle = createdNotebook.title;
       }
 
       const uploadResult = await uploadAudioSourceByMode(
@@ -374,6 +491,7 @@ async function handleMessage(message) {
           accountIndex,
         }
       );
+      await recordLastNotebook(uploadResult.notebookId, targetNotebookTitle);
 
       return {
         ok: true,

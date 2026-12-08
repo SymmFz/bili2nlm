@@ -16,6 +16,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   gcpProjectId: '',
   oauthClientId: '',
   waitForSourceActive: true,
+  webClipMode: 'url',
+  lastNotebookId: '',
+  lastNotebookTitle: '',
 });
 
 /**
@@ -67,6 +70,10 @@ export function normalizeSettings(raw = {}) {
       typeof raw.waitForSourceActive === 'boolean'
         ? raw.waitForSourceActive
         : DEFAULT_SETTINGS.waitForSourceActive,
+    webClipMode: raw.webClipMode === 'article' ? 'article' : DEFAULT_SETTINGS.webClipMode,
+    lastNotebookId: typeof raw.lastNotebookId === 'string' ? raw.lastNotebookId.trim() : '',
+    lastNotebookTitle:
+      typeof raw.lastNotebookTitle === 'string' ? raw.lastNotebookTitle.trim() : '',
   };
 }
 

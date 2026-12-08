@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../bili2nlm/utils/storage.js';
 
 function loadContentTestHooks() {
-  const code = readFileSync(new URL('../bili2nlm/content.js', import.meta.url), 'utf8');
+  const code = readFileSync(new URL('../bili2nlm/ui/overlay-styles.js', import.meta.url), 'utf8');
   const noop = () => {};
   const makeStubEl = () => ({
     className: '',
@@ -30,38 +30,22 @@ function loadContentTestHooks() {
     Array,
     Object,
     Promise,
-    setTimeout: () => 0,
-    clearTimeout: noop,
-    setInterval: () => 0,
-    clearInterval: noop,
-    requestAnimationFrame: noop,
-    addEventListener: noop,
     __BILI2NLM_TEST_ENV__: true,
-    location: { href: 'https://www.bilibili.com/', pathname: '/' },
     document: {
       documentElement: makeStubEl(),
       body: makeStubEl(),
-      title: 'Test',
       cookie: '',
       createElement: makeStubEl,
       createElementNS: makeStubEl,
       querySelector: () => null,
-      addEventListener: noop,
-    },
-    MutationObserver: class {
-      observe() {}
     },
     getComputedStyle: () => ({ backgroundColor: 'rgba(0, 0, 0, 0)' }),
-    matchMedia: () => ({ matches: false, addEventListener: noop }),
-    browser: {
-      runtime: { sendMessage: async () => ({ ok: false }) },
-      storage: { onChanged: { addListener: noop } },
-    },
+    matchMedia: () => ({ matches: false }),
   };
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
 
-  vm.runInNewContext(code, sandbox, { filename: 'bili2nlm/content.js' });
+  vm.runInNewContext(code, sandbox, { filename: 'bili2nlm/ui/overlay-styles.js' });
   return sandbox.__BILI2NLM_TEST_HOOKS__;
 }
 
