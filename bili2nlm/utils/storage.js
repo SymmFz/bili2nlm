@@ -78,6 +78,31 @@ export function normalizeSettings(raw = {}) {
 }
 
 /**
+ * 合并设置补丁，并在切换账号槽位或 API 引擎时清理最近笔记本记录
+ * @param {Record<string, unknown>} prev
+ * @param {Record<string, unknown>} [patch]
+ */
+export function mergeSettingsPatch(prev, patch = {}) {
+  const prevNorm = normalizeSettings(prev || {});
+  const nextNorm = normalizeSettings({ ...prevNorm, ...(patch || {}) });
+  const accountSwitched =
+    prevNorm.googleAccountIndex !== nextNorm.googleAccountIndex ||
+    prevNorm.apiMode !== nextNorm.apiMode;
+
+  if (accountSwitched) {
+    nextNorm.lastNotebookId = '';
+    nextNorm.lastNotebookTitle = '';
+  }
+
+  return {
+    next: nextNorm,
+    accountSwitched,
+    menuTitleChanged:
+      prevNorm.lastNotebookTitle !== nextNorm.lastNotebookTitle || accountSwitched,
+  };
+}
+
+/**
  * 读取当前持久化设置
  * @returns {Promise<ReturnType<typeof normalizeSettings>>}
  */

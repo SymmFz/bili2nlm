@@ -41,6 +41,7 @@ import {
 } from './utils/context-menus.js';
 import {
   getSettings,
+  mergeSettingsPatch,
   normalizeAccountIndex,
   saveSettings,
 } from './utils/storage.js';
@@ -152,31 +153,27 @@ async function handleMessage(message) {
 
     case 'SAVE_SETTINGS': {
       const prev = await getSettings();
-      const incoming = { ...(message?.settings || {}) };
-      const accountSwitched =
-        (typeof incoming.googleAccountIndex === 'number' &&
-          prev.googleAccountIndex !== incoming.googleAccountIndex) ||
-        (typeof incoming.apiMode === 'string' && prev.apiMode !== incoming.apiMode);
-
+      const { next, accountSwitched, menuTitleChanged } = mergeSettingsPatch(
+        prev,
+        message?.settings || {}
+      );
       if (accountSwitched) {
         clearTokenCache();
-        incoming.lastNotebookId = '';
-        incoming.lastNotebookTitle = '';
       }
 
-      const next = await saveSettings(incoming);
-      if (prev.lastNotebookTitle !== next.lastNotebookTitle || accountSwitched) {
-        await syncContextMenus(ext, next.lastNotebookTitle);
+      const saved = await saveSettings(next);
+      if (menuTitleChanged) {
+        await syncContextMenus(ext, saved.lastNotebookTitle);
       }
       const [corePerms, authStatus] = await Promise.all([
-        checkHostPermissions(getRequiredOriginsForSettings(next)),
-        getAuthStatusSummary(next),
+        checkHostPermissions(getRequiredOriginsForSettings(saved)),
+        getAuthStatusSummary(saved),
       ]);
       return {
         ok: true,
-        settings: next,
+        settings: saved,
         permissions: corePerms,
-        notebookHomeUrl: getNotebookHomeUrlForSettings(next),
+        notebookHomeUrl: getNotebookHomeUrlForSettings(saved),
         authStatus,
       };
     }
@@ -633,7 +630,6 @@ ext.runtime.onInstalled?.addListener(() => {
 ext.runtime.onStartup?.addListener(() => {
   initMenusFromStorage().catch(() => {});
 });
-initMenusFromStorage().catch(() => {});
 
 ext.contextMenus?.onClicked?.addListener((info, tab) => {
   handleContextMenuClick(ext, info, tab, {

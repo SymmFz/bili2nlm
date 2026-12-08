@@ -574,6 +574,8 @@
         ];
         state.selectedNotebookId = nb.id;
         state.lastNotebookId = nb.id;
+        state.mode = 'existing';
+        render();
       },
       setBusy(busy, message = '') {
         state.busy = Boolean(busy);

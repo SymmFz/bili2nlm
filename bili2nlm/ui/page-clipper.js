@@ -14,8 +14,18 @@
   let panelCtrl = null;
   let currentCmd = null;
   let pageMode = 'url';
+  let activeKeyHandler = null;
+  let activeOutsideClickHandler = null;
 
   function closePicker() {
+    if (activeKeyHandler) {
+      document.removeEventListener('keydown', activeKeyHandler);
+      activeKeyHandler = null;
+    }
+    if (activeOutsideClickHandler) {
+      document.removeEventListener('click', activeOutsideClickHandler);
+      activeOutsideClickHandler = null;
+    }
     if (pickerHost) {
       pickerHost.remove();
       pickerHost = null;
@@ -34,6 +44,14 @@
       hint.className = 'hint-text';
       hint.textContent = '首次使用请先选择目标笔记本，后续「快速导入」将直接导入该笔记本。';
       slot.appendChild(hint);
+    }
+
+    if (cmd.sourceType === 'page' && cmd.isYouTube) {
+      const preview = document.createElement('div');
+      preview.className = 'preview-box';
+      preview.textContent = `[YouTube 视频] ${cmd.pageUrl || cmd.url || ''}`;
+      slot.appendChild(preview);
+      return;
     }
 
     if (cmd.sourceType === 'page') {
@@ -102,7 +120,7 @@
         notebookTitle: submitParams.notebookTitle,
         newNotebookTitle: submitParams.newNotebookTitle || currentCmd.title,
       });
-    } else if (currentCmd.sourceType === 'page' && pageMode === 'article') {
+    } else if (currentCmd.sourceType === 'page' && !currentCmd.isYouTube && pageMode === 'article') {
       const extracted = globalThis.__GNC_EXTRACT_PAGE__?.() || {
         title: document.title,
         url: location.href,
@@ -119,8 +137,9 @@
         newNotebookTitle: submitParams.newNotebookTitle || extracted.title,
       });
     } else {
-      const targetUrl = currentCmd.sourceType === 'link' ? currentCmd.url : currentCmd.pageUrl || location.href;
-      const targetTitle = currentCmd.title || document.title || targetUrl;
+      const isLink = currentCmd.sourceType === 'link';
+      const targetUrl = isLink ? currentCmd.url : currentCmd.pageUrl || location.href;
+      const targetTitle = isLink ? '' : currentCmd.title || document.title || targetUrl;
       res = await ext.runtime.sendMessage({
         action: 'IMPORT_URL',
         url: targetUrl,
@@ -128,7 +147,7 @@
         mode: submitParams.mode,
         notebookId: submitParams.notebookId,
         notebookTitle: submitParams.notebookTitle,
-        newNotebookTitle: submitParams.newNotebookTitle || targetTitle,
+        newNotebookTitle: submitParams.newNotebookTitle || (isLink ? targetUrl : targetTitle),
       });
     }
 
@@ -188,13 +207,24 @@
     root.appendChild(panelCtrl.el);
     document.documentElement.appendChild(pickerHost);
 
-    const onKey = (e) => {
+    activeKeyHandler = (e) => {
       if (e.key === 'Escape') {
-        document.removeEventListener('keydown', onKey);
         closePicker();
       }
     };
-    document.addEventListener('keydown', onKey);
+    document.addEventListener('keydown', activeKeyHandler);
+
+    const outsideClickHandler = (e) => {
+      if (pickerHost && !e.composedPath().includes(pickerHost)) {
+        closePicker();
+      }
+    };
+    activeOutsideClickHandler = outsideClickHandler;
+    requestAnimationFrame(() => {
+      if (activeOutsideClickHandler === outsideClickHandler) {
+        document.addEventListener('click', outsideClickHandler);
+      }
+    });
 
     const settingsRes = await ext.runtime.sendMessage({ action: 'GET_SETTINGS' });
     if (settingsRes?.ok) {

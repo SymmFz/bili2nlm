@@ -8,7 +8,12 @@ import { classifyUrl, parseBatchUrls } from '../utils/web-clipper.js';
 
 const ext = globalThis.browser ?? globalThis.chrome;
 
-export function initClipTab({ getCachedSettings, persistSettings, onNeedSettings }) {
+export function initClipTab({
+  getCachedSettings,
+  persistSettings,
+  onNeedSettings,
+  autoLoadNotebooks = true,
+}) {
   const pageBadgeEl = document.getElementById('clip-page-badge');
   const engineBadgeEl = document.getElementById('clip-engine-badge');
   const pageTitleEl = document.getElementById('clip-page-title');
@@ -228,7 +233,10 @@ export function initClipTab({ getCachedSettings, persistSettings, onNeedSettings
       ...state.notebooks.filter((n) => n.id !== created.id),
     ];
     state.selectedNotebookId = created.id;
+    state.targetMode = 'existing';
+    renderTargetMode();
     renderNotebooks();
+    updateSubmitDisabled();
   }
 
   async function detectActiveTab() {
@@ -478,7 +486,9 @@ export function initClipTab({ getCachedSettings, persistSettings, onNeedSettings
   syncEngineBadge(initialSettings);
   renderTargetMode();
   detectActiveTab();
-  loadNotebooks(false);
+  if (autoLoadNotebooks) {
+    loadNotebooks(false);
+  }
 
   return {
     onSettingsUpdated(nextSettings, { reloadNotebooks = false } = {}) {

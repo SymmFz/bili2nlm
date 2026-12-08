@@ -6,6 +6,7 @@ import {
 import { getAuthStatusSummary, getOAuthRedirectUri } from '../utils/official-auth.js';
 import {
   getSettings,
+  mergeSettingsPatch,
   normalizeAccountIndex,
   normalizeApiMode,
   saveSettings,
@@ -131,16 +132,24 @@ async function refreshPermissionBanner() {
 }
 
 async function persistChange(partial, { reloadClipNotebooks = false } = {}) {
-  const saved = await saveSettings(partial);
-  cachedSettings = saved;
-  updateModeVisibility(saved);
+  let saved = null;
   let authStatus = null;
   try {
-    const res = await ext.runtime.sendMessage({ action: 'SAVE_SETTINGS', settings: saved });
-    authStatus = res?.authStatus || null;
+    const res = await ext.runtime.sendMessage({ action: 'SAVE_SETTINGS', settings: partial });
+    if (res?.ok && res.settings) {
+      saved = res.settings;
+      authStatus = res.authStatus || null;
+    }
   } catch {
-    // 后台休眠或未唤醒时回退本地读取状态
+    // 后台休眠或未唤醒时回退本地合并保存
   }
+  if (!saved) {
+    const base = cachedSettings || (await getSettings());
+    const { next } = mergeSettingsPatch(base, partial);
+    saved = await saveSettings(next);
+  }
+  cachedSettings = saved;
+  updateModeVisibility(saved);
   if (!authStatus) {
     authStatus = await getAuthStatusSummary(saved);
   }
@@ -182,18 +191,25 @@ async function init() {
   renderAuthStatus(await getAuthStatusSummary(settings));
   await refreshPermissionBanner();
 
-  clipTabCtrl = initClipTab({
-    getCachedSettings: () => cachedSettings,
-    persistSettings: (partial) => persistChange(partial),
-    onNeedSettings: () => switchMainTab('settings'),
-  });
-
+  let openSettingsInitially = false;
   if (ext?.storage?.local) {
     const flagRes = await ext.storage.local.get('gnc_open_settings_once');
     if (flagRes?.gnc_open_settings_once) {
       await ext.storage.local.remove('gnc_open_settings_once');
-      switchMainTab('settings');
+      openSettingsInitially = true;
     }
+  }
+
+  clipTabCtrl = initClipTab({
+    getCachedSettings: () => cachedSettings,
+    persistSettings: (partial) => persistChange(partial),
+    onNeedSettings: () => switchMainTab('settings'),
+    autoLoadNotebooks: !openSettingsInitially,
+  });
+
+  if (openSettingsInitially) {
+    needReloadClipNotebooks = true;
+    switchMainTab('settings');
   }
 
   tabClipBtn.addEventListener('click', () => switchMainTab('clip'));

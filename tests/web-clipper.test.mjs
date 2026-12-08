@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { DEFAULT_SETTINGS, normalizeSettings } from '../bili2nlm/utils/storage.js';
+import {
+  DEFAULT_SETTINGS,
+  mergeSettingsPatch,
+  normalizeSettings,
+} from '../bili2nlm/utils/storage.js';
 import {
   cleanExtractedMarkdown,
   formatClippedPageDocument,
@@ -47,4 +51,31 @@ test('storage normalizes webClipMode and lastNotebook fields', () => {
   assert.equal(normalized.lastNotebookTitle, '研究笔记');
 
   assert.equal(normalizeSettings({ webClipMode: 'other' }).webClipMode, 'url');
+});
+
+test('mergeSettingsPatch clears lastNotebook fields on account or engine switch', () => {
+  const prev = normalizeSettings({
+    apiMode: 'legacy',
+    googleAccountIndex: 0,
+    lastNotebookId: 'nb-old',
+    lastNotebookTitle: '旧笔记本',
+  });
+
+  const keepRes = mergeSettingsPatch(prev, { compactTrigger: true });
+  assert.equal(keepRes.accountSwitched, false);
+  assert.equal(keepRes.menuTitleChanged, false);
+  assert.equal(keepRes.next.lastNotebookId, 'nb-old');
+  assert.equal(keepRes.next.lastNotebookTitle, '旧笔记本');
+
+  const accountSwitch = mergeSettingsPatch(prev, { googleAccountIndex: 2 });
+  assert.equal(accountSwitch.accountSwitched, true);
+  assert.equal(accountSwitch.menuTitleChanged, true);
+  assert.equal(accountSwitch.next.lastNotebookId, '');
+  assert.equal(accountSwitch.next.lastNotebookTitle, '');
+
+  const modeSwitch = mergeSettingsPatch(prev, { apiMode: 'official' });
+  assert.equal(modeSwitch.accountSwitched, true);
+  assert.equal(modeSwitch.menuTitleChanged, true);
+  assert.equal(modeSwitch.next.lastNotebookId, '');
+  assert.equal(modeSwitch.next.lastNotebookTitle, '');
 });

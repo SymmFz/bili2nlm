@@ -140,6 +140,17 @@ export async function extractPageFromTab(ext, tabId) {
 export async function dispatchToTabClipper(ext, tabId, command) {
   if (!ext?.scripting?.executeScript || typeof tabId !== 'number') return;
   try {
+    const probe = await ext.scripting.executeScript({
+      target: { tabId },
+      func: (cmd) => {
+        if (!globalThis.__GNC_PAGE_CLIPPER__) return false;
+        globalThis.__GNC_PAGE_CLIPPER__.handleCommand(cmd);
+        return true;
+      },
+      args: [command],
+    });
+    if (probe?.[0]?.result) return;
+
     await ext.scripting.executeScript({
       target: { tabId },
       files: PAGE_CLIPPER_FILES,
@@ -181,6 +192,8 @@ export async function handleContextMenuClick(ext, info, tab, { getSettings, impo
       sourceType = 'link';
       targetUrl = info.linkUrl || pageUrl;
       isYouTube = classifyUrl(targetUrl).kind === 'youtube';
+    } else {
+      isYouTube = classifyUrl(pageUrl).kind === 'youtube';
     }
 
     await dispatchToTabClipper(ext, tab.id, {
