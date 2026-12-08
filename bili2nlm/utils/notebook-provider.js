@@ -6,6 +6,7 @@
 
 import {
   addTextSource as addLegacyTextSource,
+  addUrlSource as addLegacyUrlSource,
   createNotebook as createLegacyNotebook,
   listNotebooks as listLegacyNotebooks,
   uploadAudioSource as uploadLegacyAudioSource,
@@ -13,6 +14,7 @@ import {
 import {
   OFFICIAL_WEB_ORIGIN,
   addTextSource as addOfficialTextSource,
+  addUrlSource as addOfficialUrlSource,
   createNotebook as createOfficialNotebook,
   listNotebooks as listOfficialNotebooks,
   uploadAudioSource as uploadOfficialAudioSource,
@@ -40,8 +42,13 @@ export const AUDIO_CDN_ORIGINS = [
   '*://*.akamaized.net/*',
 ];
 
+export const YOUTUBE_ORIGINS = [
+  '*://*.youtube.com/*',
+];
+
 export const ALL_HOST_ORIGINS = [
   ...BILIBILI_CORE_ORIGINS,
+  ...YOUTUBE_ORIGINS,
   ...LEGACY_NOTEBOOK_ORIGINS,
   ...OFFICIAL_API_ORIGINS,
   ...AUDIO_CDN_ORIGINS,
@@ -62,13 +69,15 @@ export function isOfficialApiMode(settings) {
  * @param {{ includeAudioCdn?: boolean }} [options]
  * @returns {string[]}
  */
+export function getNotebookOriginsForSettings(settings) {
+  return isOfficialApiMode(settings) ? OFFICIAL_API_ORIGINS : LEGACY_NOTEBOOK_ORIGINS;
+}
+
 export function getRequiredOriginsForSettings(
   settings,
   { includeAudioCdn = false } = {}
 ) {
-  const notebookOrigins = isOfficialApiMode(settings)
-    ? OFFICIAL_API_ORIGINS
-    : LEGACY_NOTEBOOK_ORIGINS;
+  const notebookOrigins = getNotebookOriginsForSettings(settings);
   return includeAudioCdn
     ? [...BILIBILI_CORE_ORIGINS, ...notebookOrigins, ...AUDIO_CDN_ORIGINS]
     : [...BILIBILI_CORE_ORIGINS, ...notebookOrigins];
@@ -175,6 +184,38 @@ export async function addTextSourceByMode(
     accountIndex,
     { fetchFn: options.fetchFn }
   );
+
+  return {
+    ...result,
+    sourceState: 'ACTIVE',
+  };
+}
+
+/**
+ * 按当前模式写入网页或 YouTube URL 来源
+ */
+export async function addUrlSourceByMode(notebookId, url, settings, options = {}) {
+  const displayName = options.displayName || options.sourceTitle || '';
+  if (isOfficialApiMode(settings)) {
+    return addOfficialUrlSource(notebookId, url, settings, {
+      displayName,
+      fetchFn: options.fetchFn,
+      authContext: options.authContext,
+      waitForActive: options.waitForActive,
+      pollOptions: options.pollOptions,
+      sleepFn: options.sleepFn,
+    });
+  }
+
+  const accountIndex =
+    typeof options.accountIndex === 'number'
+      ? normalizeAccountIndex(options.accountIndex)
+      : normalizeAccountIndex(settings?.googleAccountIndex);
+
+  const result = await addLegacyUrlSource(notebookId, url, accountIndex, {
+    sourceTitle: displayName,
+    fetchFn: options.fetchFn,
+  });
 
   return {
     ...result,

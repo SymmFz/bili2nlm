@@ -7,6 +7,7 @@
 
 import { NotebookLMError } from './notebooklm.js';
 import { clearOfficialAuth, getValidAuthContext } from './official-auth.js';
+import { classifyUrl } from './web-clipper.js';
 
 export const OFFICIAL_API_BASE = 'https://notebook.googleapis.com/v1';
 export const OFFICIAL_UPLOAD_BASE = 'https://notebook.googleapis.com/upload/v1';
@@ -425,6 +426,84 @@ export async function addTextSource(
     sourceId,
     sourceName,
     sourceTitle: cleanTitle,
+    sourceState,
+    origin: OFFICIAL_WEB_ORIGIN,
+    url: buildOfficialNotebookUrl(cleanNotebookId),
+  };
+}
+
+/**
+ * 通过官方 API 向指定笔记本添加网页或 YouTube URL 来源（web_content）
+ * @param {string} notebookId
+ * @param {string} rawUrl
+ * @param {Record<string, unknown>} settings
+ * @param {{ displayName?: string, fetchFn?: typeof fetch, authContext?: { accessToken: string, projectId: string }, waitForActive?: boolean, pollOptions?: Record<string, unknown>, sleepFn?: (ms: number) => Promise<void> }} [options]
+ */
+export async function addUrlSource(
+  notebookId,
+  rawUrl,
+  settings,
+  {
+    displayName = '',
+    fetchFn = fetch,
+    authContext,
+    waitForActive,
+    pollOptions,
+    sleepFn = defaultSleep,
+  } = {}
+) {
+  const cleanNotebookId = extractNotebookId(notebookId);
+  if (!cleanNotebookId) {
+    throw new NotebookLMError('API_ERROR', '缺少目标笔记本 ID');
+  }
+
+  const classified = classifyUrl(rawUrl);
+  if (classified.kind === 'unsupported') {
+    throw new NotebookLMError('API_ERROR', '不支持的链接格式，仅支持 http/https 链接');
+  }
+
+  const targetUrl = classified.normalizedUrl;
+  const cleanDisplayName = String(displayName || '').trim();
+  const body = { web_content: { url: targetUrl } };
+  if (cleanDisplayName) {
+    body.display_name = cleanDisplayName;
+  }
+
+  const authCtx = await resolveAuthContext(settings, authContext);
+  const clearAuthOn401 = !authContext;
+
+  const resp = await fetchOfficialWithRetry(
+    fetchFn,
+    `${OFFICIAL_API_BASE}/notebooks/${encodeURIComponent(cleanNotebookId)}/sources`,
+    {
+      method: 'POST',
+      headers: buildAuthHeaders(authCtx, {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      }),
+      body: JSON.stringify(body),
+    },
+    { sleepFn, clearAuthOn401 }
+  );
+
+  const data = await parseJsonSafe(resp);
+  const sourceName = data?.name || '';
+  const sourceId = sourceName ? sourceName.split('/').pop() : null;
+  const { sourceState } = await resolveFinalSourceState(data, authCtx, settings, {
+    fetchFn,
+    waitForActive,
+    pollOptions,
+    sleepFn,
+    clearAuthOn401,
+  });
+
+  return {
+    notebookId: cleanNotebookId,
+    sourceId,
+    sourceName,
+    sourceTitle: String(data?.displayName ?? data?.display_name ?? (cleanDisplayName || targetUrl)).trim(),
+    sourceUrl: targetUrl,
+    isYouTube: classified.kind === 'youtube',
     sourceState,
     origin: OFFICIAL_WEB_ORIGIN,
     url: buildOfficialNotebookUrl(cleanNotebookId),

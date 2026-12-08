@@ -95,6 +95,34 @@ export function buildAddTextSourceParams(notebookId, sourceTitle, content) {
 }
 
 /**
+ * 构造 ADD_SOURCE (`izAoDd`) 普通网页 URL 来源请求参数
+ * @param {string} notebookId
+ * @param {string} url
+ * @returns {unknown[]}
+ */
+export function buildAddUrlSourceParams(notebookId, url) {
+  return [
+    [[null, null, [url], null, null, null, null, null, null, null, 1]],
+    notebookId,
+    REQUEST_OPTIONS_WRAPPER,
+  ];
+}
+
+/**
+ * 构造 ADD_SOURCE (`izAoDd`) YouTube 视频 URL 来源请求参数
+ * @param {string} notebookId
+ * @param {string} url
+ * @returns {unknown[]}
+ */
+export function buildAddYouTubeSourceParams(notebookId, url) {
+  return [
+    [[null, null, null, null, null, null, null, [url], null, null, 1]],
+    notebookId,
+    REQUEST_OPTIONS_WRAPPER,
+  ];
+}
+
+/**
  * 构造 ADD_SOURCE_FILE (`o4cbdc`) 文件上传预注册参数
  * @param {string} filename
  * @param {string} notebookId

@@ -15,6 +15,8 @@ import {
   TOKEN_KEYS,
   UPLOAD_PATH,
   buildAddTextSourceParams,
+  buildAddUrlSourceParams,
+  buildAddYouTubeSourceParams,
   buildCreateNotebookParams,
   buildListNotebooksParams,
   buildRegisterFileSourceParams,
@@ -24,6 +26,7 @@ import {
   buildNotebookHomeUrl,
   normalizeAccountIndex,
 } from './storage.js';
+import { classifyUrl } from './web-clipper.js';
 
 export class NotebookLMError extends Error {
   /**
@@ -166,19 +169,15 @@ export async function fetchSessionTokens(
   );
 
   if (isGoogleLoginUrl(resp.url)) {
-    throw new NotebookLMError(
-      'AUTH_REQUIRED',
-      `Google 账号槽位 #${idx} 未登录，请先在 Firefox 中登录 NotebookLM`
-    );
+    throw new NotebookLMError('AUTH_REQUIRED', `Google 账号槽位 #${idx} 未登录，请先在 Firefox 中登录 NotebookLM`);
   }
 
   const html = await resp.text();
   if (!resp.ok) {
-    throw new NotebookLMError(
-      'NETWORK_ERROR',
-      `访问 NotebookLM 失败（HTTP ${resp.status}）`,
-      { status: resp.status, url: resp.url }
-    );
+    throw new NotebookLMError('NETWORK_ERROR', `访问 NotebookLM 失败（HTTP ${resp.status}）`, {
+      status: resp.status,
+      url: resp.url,
+    });
   }
 
   const csrfToken = extractWizField(html, TOKEN_KEYS.CSRF);
@@ -192,10 +191,7 @@ export async function fetchSessionTokens(
       html.includes('accounts.google.com/ServiceLogin') ||
       html.includes('accounts.google.com/v3/signin')
     ) {
-      throw new NotebookLMError(
-        'AUTH_REQUIRED',
-        `Google 账号槽位 #${idx} 未登录或登录已过期，请先登录 NotebookLM`
-      );
+      throw new NotebookLMError('AUTH_REQUIRED', `Google 账号槽位 #${idx} 未登录或登录已过期，请先登录 NotebookLM`);
     }
     throw new NotebookLMError(
       'PAGE_DRIFT',
@@ -296,10 +292,7 @@ function findWrbFrame(node, rpcId) {
 export function decodeBatchExecuteResponse(rawText, rpcId) {
   const chunks = collectJsonChunks(rawText);
   if (chunks.length === 0) {
-    throw new NotebookLMError(
-      'PARSE_ERROR',
-      `NotebookLM 响应格式异常（RPC ${rpcId} 未返回有效 JSON 分块）`
-    );
+    throw new NotebookLMError('PARSE_ERROR', `NotebookLM 响应格式异常（RPC ${rpcId} 未返回有效 JSON 分块）`);
   }
 
   let targetFrame = null;
@@ -312,11 +305,7 @@ export function decodeBatchExecuteResponse(rawText, rpcId) {
   }
 
   if (!targetFrame) {
-    throw new NotebookLMError(
-      'RPC_ERROR',
-      `NotebookLM 未返回预期 RPC (${rpcId}) 帧，可能 RPC ID 已变更`,
-      { rpcId }
-    );
+    throw new NotebookLMError('RPC_ERROR', `NotebookLM 未返回预期 RPC (${rpcId}) 帧，可能 RPC ID 已变更`, { rpcId });
   }
 
   const errorBlock = targetFrame[5];
@@ -325,27 +314,22 @@ export function decodeBatchExecuteResponse(rawText, rpcId) {
   if (payloadRaw === null || payloadRaw === undefined) {
     const statusCode = Array.isArray(errorBlock) ? errorBlock[0] : errorBlock;
     if (statusCode === 16 || statusCode === 401 || statusCode === 403) {
-      throw new NotebookLMError(
-        'AUTH_REQUIRED',
-        'NotebookLM 登录会话已失效，请重新登录 Google 账号',
-        { rpcId, statusCode }
-      );
+      throw new NotebookLMError('AUTH_REQUIRED', 'NotebookLM 登录会话已失效，请重新登录 Google 账号', {
+        rpcId,
+        statusCode,
+      });
     }
-    throw new NotebookLMError(
-      'RPC_ERROR',
-      `NotebookLM RPC (${rpcId}) 执行失败（状态码：${JSON.stringify(errorBlock)}）`,
-      { rpcId, errorBlock }
-    );
+    throw new NotebookLMError('RPC_ERROR', `NotebookLM RPC (${rpcId}) 执行失败（状态码：${JSON.stringify(errorBlock)}）`, {
+      rpcId,
+      errorBlock,
+    });
   }
 
   if (typeof payloadRaw === 'string') {
     try {
       return JSON.parse(payloadRaw);
     } catch (err) {
-      throw new NotebookLMError(
-        'PARSE_ERROR',
-        `解析 NotebookLM RPC (${rpcId}) 内层 JSON 失败：${err.message}`
-      );
+      throw new NotebookLMError('PARSE_ERROR', `解析 NotebookLM RPC (${rpcId}) 内层 JSON 失败：${err.message}`);
     }
   }
 
@@ -556,6 +540,51 @@ export async function addTextSource(
 }
 
 /**
+ * 向指定笔记本添加网页或 YouTube URL 来源
+ * @param {string} notebookId
+ * @param {string} rawUrl
+ * @param {number} [accountIndex]
+ * @param {{ sourceTitle?: string, fetchFn?: typeof fetch }} [options]
+ */
+export async function addUrlSource(
+  notebookId,
+  rawUrl,
+  accountIndex = 0,
+  { sourceTitle = '', fetchFn = fetch } = {}
+) {
+  const idx = normalizeAccountIndex(accountIndex);
+  if (!notebookId) {
+    throw new NotebookLMError('RPC_ERROR', '缺少目标笔记本 ID');
+  }
+
+  const classified = classifyUrl(rawUrl);
+  if (classified.kind === 'unsupported') {
+    throw new NotebookLMError('RPC_ERROR', '不支持的链接格式，仅支持 http/https 链接');
+  }
+
+  const isYouTube = classified.kind === 'youtube';
+  const targetUrl = classified.normalizedUrl;
+  const params = isYouTube
+    ? buildAddYouTubeSourceParams(notebookId, targetUrl)
+    : buildAddUrlSourceParams(notebookId, targetUrl);
+
+  const { tokens } = await callRpc(RPC_IDS.ADD_SOURCE, params, {
+    accountIndex: idx,
+    sourcePath: `/notebook/${notebookId}`,
+    fetchFn,
+  });
+
+  return {
+    notebookId,
+    sourceTitle: String(sourceTitle || '').trim() || targetUrl,
+    sourceUrl: targetUrl,
+    isYouTube,
+    origin: tokens.origin,
+    url: buildNotebookDirectUrl(tokens.origin, idx, notebookId),
+  };
+}
+
+/**
  * 从 ADD_SOURCE_FILE (`o4cbdc`) 响应结构中安全提取已注册的 SOURCE_ID
  * @param {unknown} result
  * @param {string} [filename]
@@ -637,19 +666,12 @@ export async function uploadAudioSource(
   const { data: regData, tokens } = await callRpc(
     RPC_IDS.ADD_SOURCE_FILE,
     buildRegisterFileSourceParams(filename, notebookId),
-    {
-      accountIndex: idx,
-      sourcePath: `/notebook/${notebookId}`,
-      fetchFn,
-    }
+    { accountIndex: idx, sourcePath: `/notebook/${notebookId}`, fetchFn }
   );
 
   const sourceId = extractRegisteredSourceId(regData, filename);
   if (!sourceId) {
-    throw new NotebookLMError(
-      'RPC_ERROR',
-      '预注册音频来源失败：未能从 ADD_SOURCE_FILE 响应中解析出 SOURCE_ID'
-    );
+    throw new NotebookLMError('RPC_ERROR', '预注册音频来源失败：未能从 ADD_SOURCE_FILE 响应中解析出 SOURCE_ID');
   }
 
   const startUrl = `${tokens.origin}${UPLOAD_PATH}?authuser=${idx}`;
@@ -668,29 +690,19 @@ export async function uploadAudioSource(
         'x-goog-upload-header-content-type': mimeType,
         'x-goog-upload-protocol': 'resumable',
       },
-      body: JSON.stringify({
-        PROJECT_ID: notebookId,
-        SOURCE_NAME: filename,
-        SOURCE_ID: sourceId,
-      }),
+      body: JSON.stringify({ PROJECT_ID: notebookId, SOURCE_NAME: filename, SOURCE_ID: sourceId }),
     },
     30000,
     '初始化 NotebookLM 音频上传会话超时'
   );
 
   if (!startResp.ok) {
-    throw new NotebookLMError(
-      'RPC_ERROR',
-      `初始化 NotebookLM 音频上传失败（HTTP ${startResp.status}）`
-    );
+    throw new NotebookLMError('RPC_ERROR', `初始化 NotebookLM 音频上传失败（HTTP ${startResp.status}）`);
   }
 
   const uploadUrl = startResp.headers.get('x-goog-upload-url');
   if (!uploadUrl) {
-    throw new NotebookLMError(
-      'RPC_ERROR',
-      'NotebookLM 上传初始化响应缺少 x-goog-upload-url 头'
-    );
+    throw new NotebookLMError('RPC_ERROR', 'NotebookLM 上传初始化响应缺少 x-goog-upload-url 头');
   }
 
   const finalizeResp = await fetchWithTimeout(
@@ -713,10 +725,7 @@ export async function uploadAudioSource(
   );
 
   if (!finalizeResp.ok) {
-    throw new NotebookLMError(
-      'RPC_ERROR',
-      `上传音频字节到 NotebookLM 失败（HTTP ${finalizeResp.status}）`
-    );
+    throw new NotebookLMError('RPC_ERROR', `上传音频字节到 NotebookLM 失败（HTTP ${finalizeResp.status}）`);
   }
 
   return {
