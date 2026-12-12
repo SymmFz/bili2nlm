@@ -13,7 +13,6 @@
           <img src="../icons/icon-48.png" alt="Gemini Notebook Clipper" class="logo" />
           <div class="brand-text">
             <h1 class="title">Gemini Notebook Clipper</h1>
-            <p class="subtitle">网页 / YouTube / B 站一键剪藏</p>
           </div>
         </div>
         <div class="top-tabs" role="tablist">
@@ -23,23 +22,23 @@
       </header>
 
       <section id="permission-banner" class="permission-banner hidden">
-        <p class="perm-text">扩展尚未获得全部站点权限，可能影响部分网站或音频导入。</p>
-        <button id="grant-perm-btn" type="button" class="perm-btn">立即授权站点权限</button>
+        <p class="perm-text">需要网站访问权限以正常导入</p>
+        <button id="grant-perm-btn" type="button" class="perm-btn">授权</button>
       </section>
 
       <!-- 剪藏 Tab（默认） -->
       <section id="panel-clip" class="tab-panel">
         <div class="card compact-card">
           <div class="page-head">
-            <span id="clip-page-badge" class="page-badge">普通网页</span>
+            <span id="clip-page-badge" class="page-badge">网页</span>
             <span id="clip-engine-badge" class="engine-badge">账号 #0</span>
           </div>
           <div id="clip-page-title" class="page-title">正在读取当前页面...</div>
           <div id="clip-page-url" class="page-url"></div>
 
           <div id="clip-web-mode-row" class="segmented-row hidden">
-            <button id="clip-mode-url" type="button" class="seg-btn active">网页链接（URL）</button>
-            <button id="clip-mode-article" type="button" class="seg-btn">网页正文（Markdown）</button>
+            <button id="clip-mode-url" type="button" class="seg-btn active">网页链接</button>
+            <button id="clip-mode-article" type="button" class="seg-btn">提取正文</button>
           </div>
         </div>
 
@@ -59,24 +58,24 @@
           </div>
         </div>
 
-        <details id="manual-clip-details" class="setup-guide">
-          <summary class="guide-summary">手动粘贴文本 / 批量导入 URL</summary>
+        <details id="manual-clip-details" class="manual-card">
+          <summary class="manual-summary">手动输入或批量导入</summary>
           <div class="guide-body">
             <div class="segmented-row">
-              <button id="manual-tab-text" type="button" class="seg-btn active">粘贴文本笔记</button>
-              <button id="manual-tab-batch" type="button" class="seg-btn">批量 URL</button>
+              <button id="manual-tab-text" type="button" class="seg-btn active">文本笔记</button>
+              <button id="manual-tab-batch" type="button" class="seg-btn">批量链接</button>
             </div>
 
             <div id="manual-text-pane" class="field-group">
-              <input id="manual-text-title" type="text" class="text-input" placeholder="来源标题（可选）" />
+              <input id="manual-text-title" type="text" class="text-input" placeholder="标题（可选）" />
               <textarea id="manual-text-body" class="textarea" rows="4" placeholder="粘贴笔记、文章摘录或 Markdown 内容..."></textarea>
               <button id="manual-text-submit" type="button" class="btn-primary">导入文本笔记</button>
             </div>
 
             <div id="manual-batch-pane" class="field-group hidden">
-              <textarea id="manual-batch-urls" class="textarea mono" rows="4" placeholder="每行输入一个 http/https 或 YouTube 链接..."></textarea>
-              <span id="manual-batch-hint" class="label-desc">已识别 0 条有效链接</span>
-              <button id="manual-batch-submit" type="button" class="btn-primary">批量导入 URL</button>
+              <textarea id="manual-batch-urls" class="textarea mono" rows="4" placeholder="每行一个网页或 YouTube 链接..."></textarea>
+              <span id="manual-batch-hint" class="label-desc hidden"></span>
+              <button id="manual-batch-submit" type="button" class="btn-primary">批量导入链接</button>
             </div>
           </div>
         </details>
@@ -88,7 +87,7 @@
           <label class="toggle-row" for="include-timestamps">
             <div class="toggle-info">
               <span class="label-title">保留字幕时间戳</span>
-              <span class="label-desc">开启输出 [MM:SS] / [HH:MM:SS]，关闭输出纯段落文本</span>
+              <span class="label-desc">B 站字幕每行附带时间点，关闭则输出纯段落</span>
             </div>
             <input id="include-timestamps" type="checkbox" class="checkbox" />
           </label>
@@ -96,7 +95,7 @@
           <label class="toggle-row" for="include-ai-summary">
             <div class="toggle-info">
               <span class="label-title">附带 B 站官方 AI 总结</span>
-              <span class="label-desc">将视频摘要与分段大纲合并写入同一来源顶部（可随时关闭）</span>
+              <span class="label-desc">有 AI 总结时一并写入字幕顶部</span>
             </div>
             <input id="include-ai-summary" type="checkbox" class="checkbox" />
           </label>
@@ -111,8 +110,8 @@
 
           <label class="toggle-row" for="auto-fallback-url-md">
             <div class="toggle-info">
-              <span class="label-title">URL 不受支持时自动回退 Markdown</span>
-              <span class="label-desc">网页链接抓取失败变红时自动清理并改用 Defuddle 正文上传</span>
+              <span class="label-title">链接不可抓取时自动改传正文</span>
+              <span class="label-desc">遇登录墙或反爬限制时，自动提取页面正文上传</span>
             </div>
             <input id="auto-fallback-url-md" type="checkbox" class="checkbox" />
           </label>
@@ -120,29 +119,28 @@
 
         <section class="card">
           <label class="field-group" for="api-mode">
-            <span class="label-title">接口模式（API 引擎）</span>
-            <span class="label-desc">默认使用旧版 Cookie 接口；也可切换为 Google 官方 Gemini Notebook API</span>
+            <span class="label-title">接口模式</span>
             <select id="api-mode" class="select">
-              <option value="legacy">旧版接口（浏览器 Cookie，默认免配置）</option>
-              <option value="official">Google 官方 Gemini Notebook API（OAuth）</option>
+              <option value="legacy">浏览器 Cookie（默认）</option>
+              <option value="official">Google 官方 API（OAuth）</option>
             </select>
           </label>
 
           <div id="legacy-config-group" class="mode-group">
             <label class="field-group" for="account-index">
-              <span class="label-title">Google 多账号槽位</span>
-              <span class="label-desc">对应 Gemini Notebook 登录路径（默认 / 即 authuser=0）</span>
+              <span class="label-title">Google 账号</span>
+              <span class="label-desc">与浏览器中登录的多账号顺序一致</span>
               <select id="account-index" class="select">
-                <option value="0">账号 #0（默认 /）</option>
-                <option value="1">账号 #1（authuser=1）</option>
-                <option value="2">账号 #2（authuser=2）</option>
-                <option value="3">账号 #3（authuser=3）</option>
-                <option value="4">账号 #4（authuser=4）</option>
-                <option value="5">账号 #5（authuser=5）</option>
-                <option value="6">账号 #6（authuser=6）</option>
-                <option value="7">账号 #7（authuser=7）</option>
-                <option value="8">账号 #8（authuser=8）</option>
-                <option value="9">账号 #9（authuser=9）</option>
+                <option value="0">账号 #0（默认）</option>
+                <option value="1">账号 #1</option>
+                <option value="2">账号 #2</option>
+                <option value="3">账号 #3</option>
+                <option value="4">账号 #4</option>
+                <option value="5">账号 #5</option>
+                <option value="6">账号 #6</option>
+                <option value="7">账号 #7</option>
+                <option value="8">账号 #8</option>
+                <option value="9">账号 #9</option>
               </select>
             </label>
           </div>
@@ -160,28 +158,28 @@
             </label>
 
             <label class="field-group" for="oauth-client-id">
-              <span class="label-title">OAuth Client ID（Web 应用）</span>
+              <span class="label-title">OAuth Client ID</span>
               <input id="oauth-client-id" type="text" class="text-input" placeholder="xxxxxx.apps.googleusercontent.com" autocomplete="off" spellcheck="false" />
             </label>
 
             <div class="btn-row">
               <button id="oauth-login-btn" type="button" class="btn-primary">连接 Google 账号</button>
-              <button id="oauth-logout-btn" type="button" class="btn-secondary">退出授权</button>
+              <button id="oauth-logout-btn" type="button" class="btn-secondary hidden">退出授权</button>
             </div>
 
             <label class="toggle-row" for="wait-source-active">
               <div class="toggle-info">
-                <span class="label-title">导入后等待索引完成（ACTIVE）</span>
-                <span class="label-desc">轮询来源入库状态，关闭则提交后立即返回</span>
+                <span class="label-title">等待官方索引完成</span>
+                <span class="label-desc">确认入库后再提示成功，关闭则立即返回</span>
               </div>
               <input id="wait-source-active" type="checkbox" class="checkbox" />
             </label>
 
             <details class="setup-guide">
-              <summary class="guide-summary">配置引导与手动 Token（gcloud 调试）</summary>
+              <summary class="guide-summary">OAuth 配置说明与手动 Token</summary>
               <div class="guide-body">
                 <div class="field-group">
-                  <span class="label-desc">扩展 Redirect URI（填入 GCP OAuth 授权重定向 URI）</span>
+                  <span class="label-desc">重定向 URI（填入 GCP OAuth 客户端）</span>
                   <div class="redirect-row">
                     <input id="oauth-redirect-uri" type="text" class="text-input mono" readonly />
                     <button id="copy-redirect-btn" type="button" class="btn-mini">复制</button>
@@ -193,7 +191,7 @@
                   <li>Public Preview 目前仅支持<strong>个人 Google 账号</strong>（暂不支持 Workspace）。</li>
                 </ol>
                 <div class="field-group">
-                  <span class="label-desc">或粘贴 gcloud Bearer Token（跳过 OAuth 客户端配置）</span>
+                  <span class="label-desc">手动 Bearer Token</span>
                   <div class="redirect-row">
                     <input id="manual-token-input" type="password" class="text-input mono" placeholder="ya29.a0..." autocomplete="off" />
                     <button id="save-manual-token-btn" type="button" class="btn-mini">保存</button>
@@ -202,19 +200,11 @@
               </div>
             </details>
           </div>
-
-          <label class="field-group" for="default-mode">
-            <span class="label-title">默认导入目标</span>
-            <select id="default-mode" class="select">
-              <option value="existing">导入到已有笔记本</option>
-              <option value="new">新建笔记本并导入</option>
-            </select>
-          </label>
         </section>
       </section>
 
       <footer class="footer">
-        <span id="save-status" class="save-status">已同步保存</span>
+        <span id="save-status" class="save-status">已保存</span>
         <a id="open-nlm-link" class="nlm-link" href="https://notebook.google.com/" target="_blank" rel="noopener noreferrer">
           打开 Gemini Notebook ↗
         </a>

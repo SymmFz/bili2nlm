@@ -29,8 +29,8 @@ let menuSyncQueue = Promise.resolve();
  * @param {string} [lastNotebookTitle]
  */
 export function buildContextMenuSpecs(lastNotebookTitle = '') {
-  const cleanTitle = truncateLabel(lastNotebookTitle, 18);
-  const suffix = cleanTitle ? ` →「${cleanTitle}」` : '（首次需选本）';
+  const cleanTitle = truncateLabel(lastNotebookTitle, 14);
+  const suffix = cleanTitle ? ` →「${cleanTitle}」` : '…';
 
   return [
     {
@@ -42,44 +42,44 @@ export function buildContextMenuSpecs(lastNotebookTitle = '') {
     {
       id: CONTEXT_MENU_IDS.QUICK_PAGE_URL,
       parentId: CONTEXT_MENU_IDS.ROOT,
-      title: `⚡ 快速导入网页链接${suffix}`,
+      title: `导入网页链接${suffix}`,
       contexts: ['page'],
     },
     {
       id: CONTEXT_MENU_IDS.QUICK_PAGE_ARTICLE,
       parentId: CONTEXT_MENU_IDS.ROOT,
-      title: `⚡ 快速剪藏网页正文${suffix}`,
+      title: `导入网页正文${suffix}`,
       contexts: ['page'],
     },
     {
       id: CONTEXT_MENU_IDS.PICK_PAGE,
       parentId: CONTEXT_MENU_IDS.ROOT,
-      title: '📂 选择笔记本导入当前页…',
+      title: '选择笔记本…',
       contexts: ['page'],
     },
     {
       id: CONTEXT_MENU_IDS.QUICK_SELECTION,
       parentId: CONTEXT_MENU_IDS.ROOT,
-      title: `⚡ 快速剪藏选中文本${suffix}`,
+      title: `导入选中文本${suffix}`,
       contexts: ['selection'],
     },
     {
       id: CONTEXT_MENU_IDS.PICK_SELECTION,
       parentId: CONTEXT_MENU_IDS.ROOT,
-      title: '📂 选择笔记本剪藏选中文本…',
+      title: '选择笔记本…',
       contexts: ['selection'],
     },
     {
       id: CONTEXT_MENU_IDS.QUICK_LINK,
       parentId: CONTEXT_MENU_IDS.ROOT,
-      title: `⚡ 快速导入此链接${suffix}`,
+      title: `导入此链接${suffix}`,
       contexts: ['link'],
       targetUrlPatterns: ['http://*/*', 'https://*/*'],
     },
     {
       id: CONTEXT_MENU_IDS.PICK_LINK,
       parentId: CONTEXT_MENU_IDS.ROOT,
-      title: '📂 选择笔记本导入此链接…',
+      title: '选择笔记本…',
       contexts: ['link'],
       targetUrlPatterns: ['http://*/*', 'https://*/*'],
     },
@@ -272,7 +272,7 @@ export async function handleContextMenuClick(ext, info, tab, { getSettings, impo
       type: 'TOAST',
       phase: 'success',
       message: res.fallbackUsed
-        ? `原链接不受支持，已自动以 Markdown 正文导入「${targetNotebookLabel}」`
+        ? `链接不可抓取，已改传正文至「${targetNotebookLabel}」`
         : `已导入「${targetNotebookLabel}」`,
       notebookUrl: res.notebookUrl || '',
     });

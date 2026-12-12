@@ -78,7 +78,7 @@
     const videoId = getYouTubeVideoId(location.href);
     if (!videoId) return;
     if (submitParams.mode === 'existing' && !submitParams.notebookId) {
-      panelCtrl.setError('请先选择一个目标笔记本，或切换至「新建笔记本」。', 'VALIDATION');
+      panelCtrl.setError('请先选择或新建一个笔记本。', 'VALIDATION');
       return;
     }
 
@@ -125,14 +125,11 @@
     if (res.createdNotebook) {
       panelCtrl.addCreatedNotebook(res.createdNotebook);
     }
-    const stateHint =
+    const msg =
       res.apiMode === 'official' && res.sourceState === 'PROCESSING'
-        ? '已提交，正在后台索引 · '
-        : '';
-    panelCtrl.setSuccess(
-      `导入成功！（${stateHint}来源：${res.sourceTitle || title}）`,
-      res.notebookUrl || ''
-    );
+        ? '已提交，后台索引中'
+        : '已导入';
+    panelCtrl.setSuccess(msg, res.notebookUrl || '');
     triggerCtrl.completeProgress();
     schedulePositionPanel();
   }
@@ -147,9 +144,13 @@
     style.textContent = styles.OVERLAY_CSS;
     shadowRoot.appendChild(style);
 
-    triggerCtrl = uiLib.createTriggerButton({ label: '导入 Gemini Notebook', variant: 'youtube' });
+    triggerCtrl = uiLib.createTriggerButton({
+      label: '导入 Notebook',
+      title: '导入 Gemini Notebook',
+      variant: 'youtube',
+    });
     panelCtrl = uiLib.createNotebookPanel({
-      brandName: 'Gemini Notebook Clipper',
+      brandName: 'Gemini Notebook',
       subtitle: getYouTubeTitle(),
       onSubmit: handleImport,
       onRefresh: async () => {

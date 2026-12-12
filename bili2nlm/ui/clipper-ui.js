@@ -17,12 +17,16 @@
     }
   }
 
-  function createTriggerButton({ label = '导入 Gemini Notebook', variant = 'default' } = {}) {
+  function createTriggerButton({
+    label = '导入 Notebook',
+    title = '导入 Gemini Notebook',
+    variant = 'default',
+  } = {}) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = variant === 'youtube' ? 'trigger-btn yt-style' : 'trigger-btn';
-    btn.title = label;
-    btn.setAttribute('aria-label', label);
+    btn.title = title || label;
+    btn.setAttribute('aria-label', title || label);
 
     const progressFill = document.createElement('span');
     progressFill.className = 'trigger-progress-fill';
@@ -136,7 +140,7 @@
   }
 
   function createNotebookPanel({
-    brandName = 'Gemini Notebook Clipper',
+    brandName = 'Gemini Notebook',
     subtitle = '',
     centered = false,
     onSubmit,
@@ -268,15 +272,18 @@
       panel.classList.toggle('open', state.open);
 
       if (state.apiMode === 'official') {
-        accountBadge.textContent = state.gcpProjectId ? `官方 API · ${state.gcpProjectId}` : '官方 API';
+        accountBadge.textContent = state.gcpProjectId || '官方 API';
+        accountBadge.title = state.gcpProjectId ? `官方 API · ${state.gcpProjectId}` : '官方 API';
+      } else if (state.accountEmail) {
+        accountBadge.textContent = state.accountEmail;
+        accountBadge.title = `账号 #${state.accountIndex} (${state.accountEmail})`;
       } else {
-        const emailPart = state.accountEmail ? ` (${state.accountEmail})` : '';
-        accountBadge.textContent = `账号 #${state.accountIndex}${emailPart}`;
+        accountBadge.textContent = `账号 #${state.accountIndex}`;
+        accountBadge.title = `账号 #${state.accountIndex}`;
       }
 
-      notebookCountHint.textContent = state.notebooksLoading
-        ? '加载中...'
-        : state.notebooks.length > 0
+      notebookCountHint.textContent =
+        !state.notebooksLoading && state.notebooks.length > 0
           ? `共 ${state.notebooks.length} 个`
           : '';
 
@@ -314,7 +321,7 @@
         statusText.textContent = state.statusMessage;
       } else if (state.statusPhase === 'success') {
         statusBox.classList.add('success');
-        statusText.textContent = state.statusMessage || '导入成功！';
+        statusText.textContent = state.statusMessage || '已导入';
         if (state.resultNotebookUrl) {
           const link = document.createElement('a');
           link.className = 'action-link';
@@ -350,8 +357,7 @@
           const permBtn = document.createElement('button');
           permBtn.type = 'button';
           permBtn.className = 'mini-btn';
-          permBtn.textContent =
-            state.errorCode === 'PERMISSION_REQUIRED' ? '打开设置页授权' : '打开设置页配置/授权';
+          permBtn.textContent = '前往设置';
           permBtn.addEventListener('click', () => {
             ext.runtime.sendMessage({ action: 'OPEN_OPTIONS' }).catch(() => {});
           });
@@ -364,7 +370,7 @@
           loginLink.href = state.notebookHomeUrl;
           loginLink.target = '_blank';
           loginLink.rel = 'noopener noreferrer';
-          loginLink.textContent = '前往登录 Gemini Notebook';
+          loginLink.textContent = '登录 Gemini Notebook';
           statusActions.appendChild(loginLink);
         }
 
@@ -448,7 +454,6 @@
         state.apiMode = nextApiMode;
         state.gcpProjectId = settingsRes.settings.gcpProjectId || '';
         state.accountIndex = settingsRes.settings.googleAccountIndex ?? 0;
-        state.mode = settingsRes.settings.defaultTargetMode || 'existing';
         state.lastNotebookId = settingsRes.settings.lastNotebookId || '';
         state.notebookHomeUrl = settingsRes.notebookHomeUrl || state.notebookHomeUrl;
         combobox.setSelection({

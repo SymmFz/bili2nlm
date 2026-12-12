@@ -30,7 +30,6 @@
   let panelCtrl = null;
   let positioner = null;
   let tsCheckbox = null;
-  let formatHint = null;
   let aiCheckbox = null;
   let mountScheduled = false;
   let lastCheckedUrl = location.href;
@@ -98,9 +97,6 @@
   function syncOptionsDisplay() {
     if (tsCheckbox) tsCheckbox.checked = state.includeTimestamps;
     if (aiCheckbox) aiCheckbox.checked = state.includeAiSummary;
-    if (formatHint) {
-      formatHint.textContent = state.includeTimestamps ? '[MM:SS] / [HH:MM:SS]' : '纯段落无时间戳';
-    }
   }
 
   async function initContextData() {
@@ -162,15 +158,13 @@
       panelCtrl.addCreatedNotebook(uploadRes.createdNotebook);
     }
 
-    const aiTag = state.lastUsedAiSummary ? '含官方 AI 总结 · ' : '';
-    const stateHint =
-      uploadRes.apiMode === 'official' && uploadRes.sourceState === 'PROCESSING'
-        ? '已提交，正在后台索引 · '
-        : '';
-    panelCtrl.setSuccess(
-      `导入成功！（${stateHint}${aiTag}来源：${uploadRes.sourceTitle}）`,
-      uploadRes.notebookUrl || ''
-    );
+    const isProcessing = uploadRes.apiMode === 'official' && uploadRes.sourceState === 'PROCESSING';
+    const msg = isProcessing
+      ? '已提交，后台索引中'
+      : state.lastUsedAiSummary
+        ? '已导入 · 含 AI 总结'
+        : '已导入';
+    panelCtrl.setSuccess(msg, uploadRes.notebookUrl || '');
     triggerCtrl.completeProgress();
     schedulePositionPanel();
   }
@@ -187,17 +181,11 @@
   async function handleAudioFallbackImport() {
     const submitParams = panelCtrl.getSubmitParams();
     if (submitParams.mode === 'existing' && !submitParams.notebookId) {
-      panelCtrl.setError('请先选择一个目标笔记本，或切换至「新建笔记本」。', 'VALIDATION');
+      panelCtrl.setError('请先选择或新建一个笔记本。', 'VALIDATION');
       return;
     }
 
-    const isOfficial = panelCtrl.state.apiMode === 'official';
-    panelCtrl.setBusy(
-      true,
-      isOfficial
-        ? '正在下载 B 站低码率音频并上传至官方 API（请稍候）...'
-        : '正在下载 B 站低码率音频并上传至 Gemini Notebook（请稍候）...'
-    );
+    panelCtrl.setBusy(true, '正在获取并上传视频音频...');
     triggerCtrl.startProgress(15, 90, { factor: 0.045, intervalMs: 260 });
     schedulePositionPanel();
 
@@ -232,15 +220,12 @@
       panelCtrl.addCreatedNotebook(audioRes.createdNotebook);
     }
 
-    const sizeMb = audioRes.byteLength ? `${(audioRes.byteLength / 1024 / 1024).toFixed(1)} MB` : '';
+    const sizeMb = audioRes.byteLength ? `（${(audioRes.byteLength / 1024 / 1024).toFixed(1)} MB）` : '';
     const progressHint =
       audioRes.apiMode === 'official' && audioRes.sourceState === 'ACTIVE'
-        ? '已完成转写并入库'
-        : 'Gemini Notebook 正在后台自动转写';
-    panelCtrl.setSuccess(
-      `音频已上传${sizeMb ? `（${sizeMb}）` : ''}！${progressHint}（来源：${audioRes.sourceTitle}）`,
-      audioRes.notebookUrl || ''
-    );
+        ? '已转写入库'
+        : '后台转写中';
+    panelCtrl.setSuccess(`音频已上传${sizeMb}，${progressHint}`, audioRes.notebookUrl || '');
     triggerCtrl.completeProgress();
     schedulePositionPanel();
   }
@@ -248,13 +233,13 @@
   async function handleImport() {
     const submitParams = panelCtrl.getSubmitParams();
     if (submitParams.mode === 'existing' && !submitParams.notebookId) {
-      panelCtrl.setError('请先选择一个目标笔记本，或切换至「新建笔记本」。', 'VALIDATION');
+      panelCtrl.setError('请先选择或新建一个笔记本。', 'VALIDATION');
       return;
     }
 
     state.pendingFallback = null;
     state.lastUsedAiSummary = false;
-    panelCtrl.setBusy(true, '正在提取 B 站字幕与 AI 总结...');
+    panelCtrl.setBusy(true, '正在提取视频字幕...');
     triggerCtrl.startProgress(12, 42, { factor: 0.09, intervalMs: 220 });
     schedulePositionPanel();
 
@@ -293,17 +278,17 @@
       };
       triggerCtrl.resetProgress(false);
       const warnMsg = extractRes.needLogin
-        ? '未检测到可用文字字幕（请先登录 B 站解锁字幕，或使用下方免费兜底方案）。'
-        : '未检测到文字字幕（该视频无 CC/AI 字幕，可使用下方免费兜底方案）。';
+        ? '该视频暂无字幕，请先登录 B 站或选择以下方式：'
+        : '该视频暂无字幕，可选择以下方式导入：';
       panelCtrl.setWarn(warnMsg, [
         {
-          label: '上传视频音频由 Gemini Notebook 自动转写（免费）',
+          label: '上传音频自动转写',
           onClick: handleAudioFallbackImport,
         },
         {
           label: extractRes.aiSummaryAvailable
-            ? '仅导入视频信息与官方 AI 总结'
-            : '仅导入视频标题、UP主、简介与分P目录',
+            ? '仅导入简介与 AI 总结'
+            : '仅导入简介与分 P 目录',
           onClick: handleFallbackImport,
         },
       ]);
@@ -315,8 +300,6 @@
   }
 
   function buildBilibiliOptionsSlot() {
-    const optionsRow = document.createElement('div');
-    optionsRow.className = 'options-row';
     const tsLabel = document.createElement('label');
     tsLabel.className = 'checkbox-label';
     tsCheckbox = document.createElement('input');
@@ -326,32 +309,20 @@
     tsSpan.textContent = '保留时间戳';
     tsLabel.appendChild(tsCheckbox);
     tsLabel.appendChild(tsSpan);
-    formatHint = document.createElement('span');
-    formatHint.className = 'hint-text';
-    formatHint.textContent = '[MM:SS] / [HH:MM:SS]';
-    optionsRow.appendChild(tsLabel);
-    optionsRow.appendChild(formatHint);
 
-    const aiRow = document.createElement('div');
-    aiRow.className = 'options-row';
     const aiLabel = document.createElement('label');
     aiLabel.className = 'checkbox-label';
     aiCheckbox = document.createElement('input');
     aiCheckbox.type = 'checkbox';
     aiCheckbox.checked = true;
     const aiSpan = document.createElement('span');
-    aiSpan.textContent = '附带 B 站官方 AI 总结';
+    aiSpan.textContent = '附带 AI 总结';
     aiLabel.appendChild(aiCheckbox);
     aiLabel.appendChild(aiSpan);
-    const aiHint = document.createElement('span');
-    aiHint.className = 'hint-text';
-    aiHint.textContent = '摘要 + 分段大纲';
-    aiRow.appendChild(aiLabel);
-    aiRow.appendChild(aiHint);
 
     panelCtrl.optionsSlot.classList.remove('hidden');
-    panelCtrl.optionsSlot.appendChild(optionsRow);
-    panelCtrl.optionsSlot.appendChild(aiRow);
+    panelCtrl.optionsSlot.appendChild(tsLabel);
+    panelCtrl.optionsSlot.appendChild(aiLabel);
 
     tsCheckbox.addEventListener('change', (e) => {
       state.includeTimestamps = Boolean(e.target.checked);
@@ -372,9 +343,13 @@
     style.textContent = styles.OVERLAY_CSS;
     shadowRoot.appendChild(style);
 
-    triggerCtrl = uiLib.createTriggerButton({ label: '导入 Gemini Notebook', variant: 'default' });
+    triggerCtrl = uiLib.createTriggerButton({
+      label: '导入 Notebook',
+      title: '导入 Gemini Notebook',
+      variant: 'default',
+    });
     panelCtrl = uiLib.createNotebookPanel({
-      brandName: 'Gemini Notebook Clipper',
+      brandName: 'Gemini Notebook',
       subtitle: getPageTitleFallback(),
       onSubmit: handleImport,
       onRefresh: async () => {

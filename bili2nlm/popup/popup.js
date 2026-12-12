@@ -28,7 +28,6 @@ const apiModeEl = document.getElementById('api-mode');
 const legacyConfigGroupEl = document.getElementById('legacy-config-group');
 const officialConfigGroupEl = document.getElementById('official-config-group');
 const accountIndexEl = document.getElementById('account-index');
-const defaultModeEl = document.getElementById('default-mode');
 
 const officialAuthStatusEl = document.getElementById('official-auth-status');
 const officialAuthFeedbackEl = document.getElementById('official-auth-feedback');
@@ -68,7 +67,7 @@ function switchMainTab(tabName) {
   }
 }
 
-function showSavedFeedback(text = '已同步保存') {
+function showSavedFeedback(text = '已保存') {
   saveStatusEl.textContent = text;
   saveStatusEl.classList.add('visible');
   clearTimeout(saveTimer);
@@ -96,11 +95,12 @@ function updateModeVisibility(settings) {
 
 function renderAuthStatus(authStatus) {
   officialAuthStatusEl.className = 'auth-status-pill';
+  const showLogout = Boolean(authStatus?.authenticated || authStatus?.expired);
+  oauthLogoutBtnEl.classList.toggle('hidden', !showLogout);
 
   if (!authStatus?.configured) {
     officialAuthStatusEl.classList.add('idle');
     officialAuthStatusEl.textContent = '未配置 Project ID';
-    oauthLogoutBtnEl.disabled = !authStatus?.authenticated;
     return;
   }
   if (authStatus.authenticated) {
@@ -108,18 +108,15 @@ function renderAuthStatus(authStatus) {
     const sourceLabel = authStatus.authSource === 'manual' ? '手动 Token' : 'OAuth';
     const ttlHint = authStatus.remainingMinutes > 0 ? ` · 约 ${authStatus.remainingMinutes} 分钟` : '';
     officialAuthStatusEl.textContent = `已授权 (${sourceLabel}${ttlHint})`;
-    oauthLogoutBtnEl.disabled = false;
     return;
   }
   if (authStatus.expired) {
     officialAuthStatusEl.classList.add('warn');
     officialAuthStatusEl.textContent = '令牌已过期，请重新授权';
-    oauthLogoutBtnEl.disabled = false;
     return;
   }
   officialAuthStatusEl.classList.add('idle');
   officialAuthStatusEl.textContent = '未授权';
-  oauthLogoutBtnEl.disabled = true;
 }
 
 async function refreshPermissionBanner() {
@@ -183,7 +180,6 @@ async function init() {
   autoFallbackUrlMdEl.checked = settings.autoFallbackUrlToMarkdown;
   apiModeEl.value = settings.apiMode;
   accountIndexEl.value = String(settings.googleAccountIndex);
-  defaultModeEl.value = settings.defaultTargetMode;
   gcpProjectIdEl.value = settings.gcpProjectId;
   oauthClientIdEl.value = settings.oauthClientId;
   waitSourceActiveEl.checked = settings.waitForSourceActive;
@@ -239,9 +235,6 @@ async function init() {
       { reloadClipNotebooks: true }
     );
   });
-  defaultModeEl.addEventListener('change', () => {
-    persistChange({ defaultTargetMode: defaultModeEl.value === 'new' ? 'new' : 'existing' });
-  });
   waitSourceActiveEl.addEventListener('change', () => {
     persistChange({ waitForSourceActive: Boolean(waitSourceActiveEl.checked) });
   });
@@ -258,7 +251,7 @@ async function init() {
       return;
     }
     if (!clientId) {
-      showAuthFeedback('请先填写 OAuth Client ID（Web 应用），或展开下方使用手动 Token。');
+      showAuthFeedback('请先填写 OAuth Client ID，或展开下方使用手动 Token。');
       return;
     }
     oauthLoginBtnEl.disabled = true;

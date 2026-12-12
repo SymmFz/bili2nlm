@@ -115,21 +115,18 @@ export function initClipTab({
     webModeRowEl.classList.toggle('hidden', !isWeb);
     modeUrlBtn.classList.toggle('active', state.webClipMode === 'url');
     modeArticleBtn.classList.toggle('active', state.webClipMode === 'article');
+    submitBtn.classList.toggle('hidden', state.pageKind === 'unsupported');
     const actionPrefix = state.targetMode === 'new' ? '新建并导入' : '导入';
     if (state.pageKind === 'youtube') {
       submitBtn.textContent = state.busy ? '导入中...' : `${actionPrefix} YouTube 视频`;
     } else if (state.pageKind === 'bilibili') {
-      submitBtn.textContent = state.busy ? '导入中...' : `${actionPrefix} B 站视频字幕`;
+      submitBtn.textContent = state.busy ? '导入中...' : `${actionPrefix} B 站视频`;
     } else if (state.pageKind === 'web') {
       submitBtn.textContent = state.busy
         ? '导入中...'
         : state.webClipMode === 'article'
-          ? state.targetMode === 'new'
-            ? '新建并剪藏网页正文'
-            : '剪藏网页正文'
+          ? `${actionPrefix}网页正文`
           : `${actionPrefix}网页链接`;
-    } else {
-      submitBtn.textContent = '当前页面不支持直接剪藏';
     }
   }
 
@@ -165,11 +162,13 @@ export function initClipTab({
 
   async function loadNotebooks(forceRefresh = false) {
     state.notebooksLoading = true;
+    refreshBtn.disabled = true;
     renderNotebooks();
     updateSubmitDisabled();
 
     const res = await ext.runtime.sendMessage({ action: 'LIST_NOTEBOOKS', forceRefresh });
     state.notebooksLoading = false;
+    refreshBtn.disabled = false;
 
     if (!res?.ok) {
       state.notebooksLoaded = false;
@@ -235,18 +234,18 @@ export function initClipTab({
     const classified = classifyUrl(state.pageUrl);
     state.pageKind = classified.kind;
     pageTitleEl.textContent = state.pageTitle;
-    pageUrlEl.textContent = state.pageUrl || '仅支持 http/https 网页；可使用下方手动输入';
+    pageUrlEl.textContent = state.pageUrl || '仅支持 http/https 网页';
     combobox.setDefaultNewTitle(state.pageTitle);
 
     pageBadgeEl.className = 'page-badge';
     if (state.pageKind === 'youtube') {
-      pageBadgeEl.textContent = 'YouTube 视频';
+      pageBadgeEl.textContent = 'YouTube';
     } else if (state.pageKind === 'bilibili') {
-      pageBadgeEl.textContent = 'B 站视频';
+      pageBadgeEl.textContent = 'B 站';
     } else if (state.pageKind === 'web') {
-      pageBadgeEl.textContent = '普通网页';
+      pageBadgeEl.textContent = '网页';
     } else {
-      pageBadgeEl.textContent = '不支持当前页';
+      pageBadgeEl.textContent = '不可剪藏';
       pageBadgeEl.classList.add('warn');
       manualDetailsEl.open = true;
     }
@@ -297,7 +296,7 @@ export function initClipTab({
                 return;
               }
               recordCreatedNotebook(fb.createdNotebook);
-              showStatus('success', `导入成功！（来源：${fb.sourceTitle}）`, [
+              showStatus('success', '已导入', [
                 fb.notebookUrl ? createLinkAction(fb.notebookUrl) : null,
               ].filter(Boolean));
             }),
@@ -340,12 +339,14 @@ export function initClipTab({
         showStatus('error', res?.errorMessage || '导入失败');
       } else {
         recordCreatedNotebook(res.createdNotebook);
-        const prefix = res.fallbackUsed
-          ? '原链接不受支持，已自动以 Markdown 正文导入！'
-          : '导入成功！';
+        const msg = res.fallbackUsed
+          ? '链接不可抓取，已改传正文'
+          : res.apiMode === 'official' && res.sourceState === 'PROCESSING'
+            ? '已提交，后台索引中'
+            : '已导入';
         showStatus(
           'success',
-          `${prefix}（来源：${res.sourceTitle || state.pageTitle}）`,
+          msg,
           res.notebookUrl ? [createLinkAction(res.notebookUrl)] : []
         );
       }
@@ -388,9 +389,16 @@ export function initClipTab({
   });
 
   manualBatchUrlsEl.addEventListener('input', () => {
-    const parsed = parseBatchUrls(manualBatchUrlsEl.value);
-    const invHint = parsed.invalid.length > 0 ? `（忽略 ${parsed.invalid.length} 条无效行）` : '';
+    const raw = manualBatchUrlsEl.value.trim();
+    if (!raw) {
+      manualBatchHintEl.textContent = '';
+      manualBatchHintEl.classList.add('hidden');
+      return;
+    }
+    const parsed = parseBatchUrls(raw);
+    const invHint = parsed.invalid.length > 0 ? `，忽略 ${parsed.invalid.length} 条无效行` : '';
     manualBatchHintEl.textContent = `已识别 ${parsed.valid.length} 条有效链接${invHint}`;
+    manualBatchHintEl.classList.remove('hidden');
   });
 
   manualTextSubmitBtn.addEventListener('click', async () => {
@@ -401,23 +409,28 @@ export function initClipTab({
     }
     const title = manualTextTitleEl.value.trim() || '手动剪藏笔记';
     state.busy = true;
+    manualTextSubmitBtn.textContent = '导入中...';
     updateSubmitDisabled();
-    showStatus('info', '正在导入手动文本笔记...');
-    const res = await ext.runtime.sendMessage({
-      action: 'IMPORT_CLIPPED_TEXT',
-      ...getTargetParams(title),
-      title,
-      bodyMarkdown: body,
-    });
-    state.busy = false;
-    updateSubmitDisabled();
-    if (!res?.ok) {
-      showStatus('error', res?.errorMessage || '导入文本失败');
-      return;
+    showStatus('info', '正在导入文本笔记...');
+    try {
+      const res = await ext.runtime.sendMessage({
+        action: 'IMPORT_CLIPPED_TEXT',
+        ...getTargetParams(title),
+        title,
+        bodyMarkdown: body,
+      });
+      if (!res?.ok) {
+        showStatus('error', res?.errorMessage || '导入文本失败');
+        return;
+      }
+      manualTextBodyEl.value = '';
+      recordCreatedNotebook(res.createdNotebook);
+      showStatus('success', '已导入文本笔记', res.notebookUrl ? [createLinkAction(res.notebookUrl)] : []);
+    } finally {
+      state.busy = false;
+      manualTextSubmitBtn.textContent = '导入文本笔记';
+      updateSubmitDisabled();
     }
-    manualTextBodyEl.value = '';
-    recordCreatedNotebook(res.createdNotebook);
-    showStatus('success', `已导入文本笔记（${res.sourceTitle}）`, res.notebookUrl ? [createLinkAction(res.notebookUrl)] : []);
   });
 
   manualBatchSubmitBtn.addEventListener('click', async () => {
@@ -427,31 +440,36 @@ export function initClipTab({
       return;
     }
     state.busy = true;
+    manualBatchSubmitBtn.textContent = '导入中...';
     updateSubmitDisabled();
-    showStatus('info', '正在批量导入 URL...');
-    const res = await ext.runtime.sendMessage({
-      action: 'IMPORT_BATCH_URLS',
-      ...getTargetParams('批量网页导入'),
-      urls: raw,
-    });
-    state.busy = false;
-    updateSubmitDisabled();
-    if (!res?.ok) {
-      showStatus('error', res?.errorMessage || '批量导入失败');
-      return;
+    showStatus('info', '正在批量导入链接...');
+    try {
+      const res = await ext.runtime.sendMessage({
+        action: 'IMPORT_BATCH_URLS',
+        ...getTargetParams('批量网页导入'),
+        urls: raw,
+      });
+      if (!res?.ok) {
+        showStatus('error', res?.errorMessage || '批量导入失败');
+        return;
+      }
+      recordCreatedNotebook(res.createdNotebook);
+      const failHint = res.failed?.length > 0 ? `，失败 ${res.failed.length} 条` : '';
+      showStatus(
+        'success',
+        `已导入 ${res.succeeded}/${res.total} 条${failHint}`,
+        res.notebookUrl ? [createLinkAction(res.notebookUrl)] : []
+      );
+    } finally {
+      state.busy = false;
+      manualBatchSubmitBtn.textContent = '批量导入链接';
+      updateSubmitDisabled();
     }
-    recordCreatedNotebook(res.createdNotebook);
-    const failHint = res.failed?.length > 0 ? `，失败 ${res.failed.length} 条` : '';
-    showStatus(
-      'success',
-      `批量导入完成：成功 ${res.succeeded}/${res.total} 条${failHint}`,
-      res.notebookUrl ? [createLinkAction(res.notebookUrl)] : []
-    );
   });
 
   const initialSettings = getCachedSettings();
   state.webClipMode = initialSettings.webClipMode === 'article' ? 'article' : 'url';
-  state.targetMode = initialSettings.defaultTargetMode === 'new' ? 'new' : 'existing';
+  state.targetMode = 'existing';
   combobox.setSelection({
     mode: state.targetMode,
     notebookId: initialSettings.lastNotebookId || '',

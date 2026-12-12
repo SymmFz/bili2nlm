@@ -38,10 +38,9 @@
     }
 
     if (cmd.sourceType === 'page' && cmd.isYouTube) {
-      const preview = document.createElement('div');
-      preview.className = 'preview-box';
-      preview.textContent = `[YouTube 视频] ${cmd.pageUrl || cmd.url || ''}`;
-      slot.appendChild(preview);
+      if (!cmd.isFallbackFromQuick) {
+        slot.classList.add('hidden');
+      }
       return;
     }
 
@@ -51,12 +50,12 @@
       const urlBtn = document.createElement('button');
       urlBtn.type = 'button';
       urlBtn.className = `tab-btn${pageMode === 'url' ? ' active' : ''}`;
-      urlBtn.textContent = '网页链接（URL）';
+      urlBtn.textContent = '网页链接';
 
       const articleBtn = document.createElement('button');
       articleBtn.type = 'button';
       articleBtn.className = `tab-btn${pageMode === 'article' ? ' active' : ''}`;
-      articleBtn.textContent = '网页正文（Markdown）';
+      articleBtn.textContent = '提取正文';
 
       const syncMode = (nextMode) => {
         pageMode = nextMode;
@@ -84,8 +83,14 @@
 
     if (cmd.sourceType === 'link') {
       const preview = document.createElement('div');
-      preview.className = 'preview-box';
-      preview.textContent = `${cmd.isYouTube ? '[YouTube 视频] ' : '[网页链接] '}${cmd.url || ''}`;
+      preview.className = 'preview-box preview-link-row';
+      const badge = document.createElement('span');
+      badge.className = 'account-badge';
+      badge.textContent = cmd.isYouTube ? 'YouTube' : '链接';
+      const urlText = document.createElement('span');
+      urlText.textContent = cmd.url || '';
+      preview.appendChild(badge);
+      preview.appendChild(urlText);
       slot.appendChild(preview);
     }
   }
@@ -93,7 +98,7 @@
   async function handlePickerSubmit(submitParams) {
     if (!currentCmd || !panelCtrl) return;
     if (submitParams.mode === 'existing' && !submitParams.notebookId) {
-      panelCtrl.setError('请先选择一个目标笔记本，或切换至「新建笔记本」。', 'VALIDATION');
+      panelCtrl.setError('请先选择或新建一个笔记本。', 'VALIDATION');
       return;
     }
 
@@ -155,17 +160,12 @@
     if (res.createdNotebook) {
       panelCtrl.addCreatedNotebook(res.createdNotebook);
     }
-    const stateHint =
-      res.apiMode === 'official' && res.sourceState === 'PROCESSING'
-        ? '已提交，正在后台索引 · '
-        : '';
-    const successPrefix = res.fallbackUsed
-      ? '原链接不受支持，已自动改用 Markdown 正文导入！'
-      : '导入成功！';
-    panelCtrl.setSuccess(
-      `${successPrefix}（${stateHint}来源：${res.sourceTitle || '已完成'}）`,
-      res.notebookUrl || ''
-    );
+    const msg = res.fallbackUsed
+      ? '链接不可抓取，已改传正文'
+      : res.apiMode === 'official' && res.sourceState === 'PROCESSING'
+        ? '已提交，后台索引中'
+        : '已导入';
+    panelCtrl.setSuccess(msg, res.notebookUrl || '');
   }
 
   async function openPicker(cmd) {
@@ -189,7 +189,7 @@
           : cmd.title || document.title;
 
     panelCtrl = uiLib.createNotebookPanel({
-      brandName: 'Gemini Notebook Clipper',
+      brandName: 'Gemini Notebook',
       subtitle: subtitleText,
       centered: true,
       onSubmit: handlePickerSubmit,

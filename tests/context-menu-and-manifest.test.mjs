@@ -43,7 +43,7 @@ test('resolveContextMenuRoute handles quick, first-time quick fallback, and pick
 test('buildContextMenuSpecs builds dynamic notebook labels and truncates long titles', () => {
   const noHistory = buildContextMenuSpecs('');
   const quickPageNoHist = noHistory.find((m) => m.id === CONTEXT_MENU_IDS.QUICK_PAGE_URL);
-  assert.ok(quickPageNoHist.title.includes('首次需选本'));
+  assert.equal(quickPageNoHist.title, '导入网页链接…');
 
   const longTitle = '这是一个非常非常长的笔记本标题用来测试截断效果';
   const withHistory = buildContextMenuSpecs(longTitle);
