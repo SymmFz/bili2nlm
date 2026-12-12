@@ -6,15 +6,14 @@ import {
   prioritizeAudioCandidates,
 } from '../bili2nlm/utils/bilibili.js';
 
-test('prioritizeAudioCandidates puts UPOS CDN ahead of mcdn/PCDN and deduplicates', () => {
+test('prioritizeAudioCandidates puts UPOS CDN first, normal CDN second, mcdn last, and deduplicates', () => {
   const ordered = prioritizeAudioCandidates({
     url: 'https://xy39x184x180x155xy.mcdn.bilivideo.cn:8082/audio.m4s',
     backupUrls: [
-      'https://1.2.3.4:8082/pcdn.m4s',
+      'https://cn-gd-cdn.bilivideo.com/audio.m4s',
       'https://upos-sz-mirrorcoso1.bilivideo.com/audio.m4s',
       'https://upos-sz-mirrorcos.bilivideo.com/audio.m4s',
       'https://xy39x184x180x155xy.mcdn.bilivideo.cn:8082/audio.m4s',
-      'https://cn-gd-cdn.bilivideo.com/audio.m4s',
     ],
   });
 
@@ -23,7 +22,6 @@ test('prioritizeAudioCandidates puts UPOS CDN ahead of mcdn/PCDN and deduplicate
     'https://upos-sz-mirrorcos.bilivideo.com/audio.m4s',
     'https://cn-gd-cdn.bilivideo.com/audio.m4s',
     'https://xy39x184x180x155xy.mcdn.bilivideo.cn:8082/audio.m4s',
-    'https://1.2.3.4:8082/pcdn.m4s',
   ]);
 });
 

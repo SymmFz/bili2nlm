@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { buildContextMenuSpecs } from '../bili2nlm/utils/context-menus.js';
+import {
+  buildContextMenuSpecs,
+  extractPageFromTab,
+} from '../bili2nlm/utils/context-menus.js';
 import {
   CONTEXT_MENU_IDS,
   resolveContextMenuRoute,
@@ -67,4 +70,27 @@ test('manifest enforces Gemini Notebook Clipper branding, minimal permissions, a
   assert.ok(!perms.includes('tabs'));
   assert.ok(!perms.includes('<all_urls>'));
   assert.equal(manifest.optional_host_permissions, undefined);
+});
+
+test('extractPageFromTab injects Readability, Turndown, and page-extractor in order', async () => {
+  let injectedFiles = null;
+  const fakeExt = {
+    scripting: {
+      async executeScript({ files }) {
+        injectedFiles = files;
+        return [{ result: { title: 'Doc', url: 'https://example.com', markdown: '# Doc', selection: '' } }];
+      },
+    },
+  };
+
+  const extracted = await extractPageFromTab(fakeExt, 42);
+  assert.deepEqual(injectedFiles, [
+    'vendor/Readability.js',
+    'vendor/turndown.js',
+    'ui/page-extractor.js',
+  ]);
+  for (const rel of injectedFiles) {
+    assert.ok(existsSync(new URL(`../bili2nlm/${rel}`, import.meta.url)), `missing ${rel}`);
+  }
+  assert.equal(extracted.title, 'Doc');
 });

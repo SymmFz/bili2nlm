@@ -125,7 +125,7 @@ export async function extractPageFromTab(ext, tabId) {
   }
   const results = await ext.scripting.executeScript({
     target: { tabId },
-    files: ['ui/page-extractor.js'],
+    files: ['vendor/Readability.js', 'vendor/turndown.js', 'ui/page-extractor.js'],
   });
   const extracted = results?.[0]?.result;
   if (!extracted) {

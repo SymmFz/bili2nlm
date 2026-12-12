@@ -538,18 +538,9 @@ export async function fetchLowestAudioStream(video, { fetchFn = fetch } = {}) {
 function scoreAudioCandidateHost(urlStr) {
   try {
     const host = new URL(urlStr).hostname.toLowerCase();
-    const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':');
-    if (
-      isIp ||
-      host.includes('.mcdn.') ||
-      host.startsWith('mcdn.') ||
-      host.includes('pcdn') ||
-      host.endsWith('.szbdyd.com') ||
-      host === 'szbdyd.com'
-    ) {
-      return 2;
-    }
-    return host.startsWith('upos-') ? 0 : 1;
+    if (host.startsWith('upos-')) return 0;
+    if (host.includes('mcdn')) return 2;
+    return 1;
   } catch {
     return 2;
   }

@@ -10,6 +10,7 @@ const TEMP_EXEMPT = new Set();
 
 function walk(dir, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory() && entry.name === 'vendor') continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
       walk(full, out);
