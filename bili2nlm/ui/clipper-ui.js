@@ -232,6 +232,11 @@
         state.newNotebookTitle = sel.newNotebookTitle;
         render();
       },
+      onSubmit() {
+        if (!submitBtn.disabled) {
+          onSubmit?.(api.getSubmitParams());
+        }
+      },
     });
     targetSection.appendChild(targetLabel);
     targetSection.appendChild(combobox.el);

@@ -95,7 +95,34 @@
     }
   }
 
-  function createNotebookCombobox({ onChange, onOpenChange } = {}) {
+  function createSearchIcon() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'nb-combo-icon');
+    svg.setAttribute('width', '13');
+    svg.setAttribute('height', '13');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2.2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    const circle = document.createElementNS(ns, 'circle');
+    circle.setAttribute('cx', '11');
+    circle.setAttribute('cy', '11');
+    circle.setAttribute('r', '7');
+    const line = document.createElementNS(ns, 'line');
+    line.setAttribute('x1', '20');
+    line.setAttribute('y1', '20');
+    line.setAttribute('x2', '16.65');
+    line.setAttribute('y2', '16.65');
+    svg.appendChild(circle);
+    svg.appendChild(line);
+    return svg;
+  }
+
+  function createNotebookCombobox({ onChange, onSubmit, onOpenChange } = {}) {
     const state = {
       notebooks: [],
       lastNotebookId: '',
@@ -115,9 +142,10 @@
     const control = document.createElement('div');
     control.className = 'nb-combo-control';
 
-    const newBadge = document.createElement('span');
-    newBadge.className = 'nb-combo-badge hidden';
-    newBadge.textContent = '新建';
+    const searchIcon = createSearchIcon();
+
+    const chip = document.createElement('span');
+    chip.className = 'nb-combo-chip hidden';
 
     const input = document.createElement('input');
     input.type = 'text';
@@ -125,7 +153,7 @@
     input.setAttribute('role', 'combobox');
     input.setAttribute('aria-autocomplete', 'list');
     input.setAttribute('aria-expanded', 'false');
-    input.placeholder = '搜索已有笔记本，或输入新名称创建...';
+    input.placeholder = '搜索或新建...';
 
     const toggleBtn = document.createElement('button');
     toggleBtn.type = 'button';
@@ -133,7 +161,8 @@
     toggleBtn.setAttribute('aria-label', '展开或收起笔记本列表');
     toggleBtn.textContent = '▾';
 
-    control.appendChild(newBadge);
+    control.appendChild(searchIcon);
+    control.appendChild(chip);
     control.appendChild(input);
     control.appendChild(toggleBtn);
 
@@ -171,23 +200,31 @@
 
     function syncControlDisplay() {
       if (state.open) {
-        newBadge.classList.add('hidden');
+        chip.classList.add('hidden');
+        input.placeholder = '搜索已有笔记本，或输入新名称创建...';
         return;
       }
+      input.value = '';
       if (state.loading) {
-        newBadge.classList.add('hidden');
-        input.value = '';
+        chip.classList.add('hidden');
         input.placeholder = '正在加载笔记本列表...';
         return;
       }
-      input.placeholder = '搜索已有笔记本，或输入新名称创建...';
+      input.placeholder = '搜索或新建...';
       if (state.mode === 'new') {
-        newBadge.classList.remove('hidden');
-        input.value = state.newNotebookTitle || state.defaultNewTitle || '新建笔记本';
+        const title = state.newNotebookTitle || state.defaultNewTitle || '新建笔记本';
+        chip.className = 'nb-combo-chip is-new';
+        chip.textContent = `＋ ${title}`;
+        chip.title = `新建笔记本：${title}`;
       } else {
-        newBadge.classList.add('hidden');
         const nb = getSelectedNotebook();
-        input.value = nb ? `${nb.emoji || '📓'} ${nb.title}` : '';
+        if (nb) {
+          chip.className = 'nb-combo-chip';
+          chip.textContent = `${nb.emoji || '📓'} ${nb.title}`;
+          chip.title = nb.title;
+        } else {
+          chip.classList.add('hidden');
+        }
       }
     }
 
@@ -344,6 +381,14 @@
       onOpenChange?.(false);
     }
 
+    control.addEventListener('mousedown', (e) => {
+      if (e.target === toggleBtn) return;
+      if (e.target !== input) {
+        e.preventDefault();
+        input.focus();
+        openDropdown();
+      }
+    });
     input.addEventListener('focus', () => openDropdown());
     input.addEventListener('input', () => {
       if (!state.open) openDropdown();
@@ -352,6 +397,7 @@
       renderDropdown();
     });
     input.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape') {
         if (state.open) {
           e.preventDefault();
@@ -378,18 +424,28 @@
         renderDropdown();
         return;
       }
-      if (e.key === 'Enter' && state.open) {
+      if (e.key === 'Enter') {
         e.preventDefault();
+        if (!state.open) {
+          onSubmit?.();
+          return;
+        }
         const vm = computeComboboxViewModel({
           notebooks: state.notebooks,
           query: state.query,
           lastNotebookId: state.lastNotebookId,
           defaultNewTitle: state.defaultNewTitle,
         });
+        let committed = false;
         if (state.activeIndex >= 0 && state.activeIndex < vm.items.length) {
           commitExisting(vm.items[state.activeIndex]);
+          committed = true;
         } else if (vm.createOption && state.activeIndex === vm.items.length) {
           commitCreate(vm.createOption.title);
+          committed = true;
+        }
+        if (committed && (e.ctrlKey || e.metaKey)) {
+          onSubmit?.();
         }
       }
     });

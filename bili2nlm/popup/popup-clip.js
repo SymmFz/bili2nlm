@@ -65,6 +65,11 @@ export function initClipTab({
       renderWebMode();
       updateSubmitDisabled();
     },
+    onSubmit() {
+      if (!submitBtn.disabled) {
+        handleCurrentPageImport();
+      }
+    },
   });
   comboboxSlotEl.appendChild(combobox.el);
 

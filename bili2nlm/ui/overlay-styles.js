@@ -357,22 +357,26 @@
     .nb-combo { display: flex; flex-direction: column; gap: 4px; position: relative; }
     .nb-combo-control {
       display: flex; align-items: center; gap: 6px;
-      height: 34px; padding: 0 6px 0 8px;
+      height: 34px; padding: 0 6px 0 9px;
       border: 1px solid var(--b2n-input-border); border-radius: 7px;
-      background: var(--b2n-input-bg);
+      background: var(--b2n-input-bg); cursor: text;
     }
     .nb-combo-control:focus-within, .nb-combo-control.is-open {
       border-color: #4285f4; box-shadow: 0 0 0 2px rgba(66, 133, 244, 0.18);
     }
-    .nb-combo-badge {
-      flex-shrink: 0; font-size: 11px; font-weight: 600;
-      padding: 1px 6px; border-radius: 5px;
-      background: rgba(66, 133, 244, 0.16); color: #1a73e8;
+    .nb-combo-icon { flex-shrink: 0; color: var(--b2n-text-hint); }
+    .nb-combo-chip {
+      flex-shrink: 0; max-width: 62%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      font-size: 12px; font-weight: 500; padding: 2px 7px; border-radius: 5px;
+      background: var(--b2n-surface-muted); color: var(--b2n-text);
     }
-    :host(.bili2nlm-dark) .nb-combo-badge { color: #8ab4f8; background: rgba(138, 180, 248, 0.18); }
+    .nb-combo-chip.is-new {
+      background: rgba(66, 133, 244, 0.16); color: #1a73e8; font-weight: 600;
+    }
+    :host(.bili2nlm-dark) .nb-combo-chip.is-new { color: #8ab4f8; background: rgba(138, 180, 248, 0.18); }
     .nb-combo-input {
-      flex: 1; min-width: 0; height: 100%; border: none; outline: none;
-      background: transparent; color: var(--b2n-text); font-size: 13px; font-family: inherit;
+      flex: 1; min-width: 68px; height: 100%; border: none; outline: none;
+      background: transparent; color: var(--b2n-text); font-size: 12.5px; font-family: inherit;
     }
     .nb-combo-input::placeholder { color: var(--b2n-text-hint); }
     .nb-combo-toggle {
