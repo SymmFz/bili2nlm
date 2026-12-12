@@ -1,9 +1,9 @@
 {
   "name": "bili2nlm",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "type": "module",
-  "description": "Firefox MV3 extension to import Bilibili subtitles and AI summaries into Google NotebookLM",
+  "description": "Clip web pages, YouTube, and Bilibili videos into Google Gemini Notebook (NotebookLM)",
   "homepage": "https://github.com/SymmFz/bili2nlm#readme",
   "repository": {
     "type": "git",
