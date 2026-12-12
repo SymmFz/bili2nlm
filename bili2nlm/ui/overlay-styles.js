@@ -263,11 +263,13 @@
     .panel:popover-open,
     .panel.open { display: flex; }
     .panel.centered {
-      top: 18px;
-      right: 18px;
-      left: auto;
+      top: 14vh;
+      left: 50%;
+      right: auto;
       bottom: auto;
+      transform: translateX(-50%);
     }
+    .panel.centered::backdrop { background: rgba(15, 23, 42, 0.18); }
     .panel-header {
       display: flex;
       align-items: flex-start;
@@ -503,8 +505,8 @@
   const TOAST_CSS = `
     :host {
       position: fixed;
+      top: 18px;
       right: 18px;
-      bottom: 18px;
       z-index: 2147483647;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
     }
@@ -513,12 +515,13 @@
       align-items: center;
       gap: 10px;
       max-width: 380px;
-      padding: 10px 12px;
+      padding: 11px 13px;
       border-radius: 10px;
       border: 1px solid #d9dce0;
+      border-left: 3px solid #1a73e8;
       background: #ffffff;
       color: #18191c;
-      box-shadow: 0 12px 30px rgba(15, 23, 42, 0.22);
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.24);
       font-size: 13px;
       line-height: 1.4;
     }
@@ -526,10 +529,11 @@
       background: #1c1e22;
       color: #e7e9ec;
       border-color: rgba(255, 255, 255, 0.16);
-      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+      border-left-color: #8ab4f8;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58);
     }
-    .toast.success { border-color: rgba(30, 142, 62, 0.35); }
-    .toast.error { border-color: #d93025; color: #b3261e; }
+    .toast.success { border-left-color: #1e8e3e; }
+    .toast.error { border-color: rgba(217, 48, 37, 0.45); border-left-color: #d93025; color: #b3261e; }
     :host(.bili2nlm-dark) .toast.error { color: #f28b82; }
     .toast-msg { flex: 1; min-width: 0; word-break: break-word; }
     .toast-link {
