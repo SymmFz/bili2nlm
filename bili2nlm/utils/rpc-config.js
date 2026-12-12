@@ -36,9 +36,18 @@ export const DEFAULT_HL = 'zh-CN';
  */
 export const RPC_IDS = Object.freeze({
   LIST_NOTEBOOKS: 'wXbhsf',
+  GET_NOTEBOOK: 'rLM1Ne',
   CREATE_NOTEBOOK: 'CCqFvf',
   ADD_SOURCE: 'izAoDd',
   ADD_SOURCE_FILE: 'o4cbdc',
+  DELETE_SOURCE: 'tGMBJ',
+});
+
+export const LEGACY_SOURCE_STATUS = Object.freeze({
+  PROCESSING: 1,
+  READY: 2,
+  ERROR: 3,
+  PREPARING: 5,
 });
 
 /**
@@ -120,6 +129,52 @@ export function buildAddYouTubeSourceParams(notebookId, url) {
     notebookId,
     REQUEST_OPTIONS_WRAPPER,
   ];
+}
+
+/**
+ * 构造 GET_NOTEBOOK (`rLM1Ne`) 请求参数
+ * @param {string} notebookId
+ * @returns {unknown[]}
+ */
+export function buildGetNotebookParams(notebookId) {
+  return [notebookId, null, [2], null, 0];
+}
+
+/**
+ * 构造 DELETE_SOURCE (`tGMBJ`) 请求参数（notebookId 通过 sourcePath 传递）
+ * @param {string} sourceId
+ * @returns {unknown[]}
+ */
+export function buildDeleteSourceParams(sourceId) {
+  return [[[sourceId]]];
+}
+
+/**
+ * 从 GET_NOTEBOOK (`rLM1Ne`) 响应中提取指定 sourceId 的规范化状态
+ * @param {unknown} notebookData
+ * @param {string} sourceId
+ * @returns {'ACTIVE' | 'PROCESSING' | 'FAILED' | 'UNKNOWN'}
+ */
+export function findLegacySourceStatus(notebookData, sourceId) {
+  if (!sourceId || !Array.isArray(notebookData)) return 'UNKNOWN';
+  const nbInfo = Array.isArray(notebookData[0]) ? notebookData[0] : notebookData;
+  const sources = Array.isArray(nbInfo?.[1]) ? nbInfo[1] : [];
+  for (const row of sources) {
+    if (!Array.isArray(row)) continue;
+    const rowId = Array.isArray(row[0]) ? row[0][0] : row[0];
+    if (rowId !== sourceId) continue;
+    const statusCode = row?.[3]?.[1];
+    if (statusCode === LEGACY_SOURCE_STATUS.READY) return 'ACTIVE';
+    if (statusCode === LEGACY_SOURCE_STATUS.ERROR) return 'FAILED';
+    if (
+      statusCode === LEGACY_SOURCE_STATUS.PROCESSING ||
+      statusCode === LEGACY_SOURCE_STATUS.PREPARING
+    ) {
+      return 'PROCESSING';
+    }
+    return 'UNKNOWN';
+  }
+  return 'UNKNOWN';
 }
 
 /**

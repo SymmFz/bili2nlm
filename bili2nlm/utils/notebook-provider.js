@@ -5,9 +5,12 @@
  */
 
 import {
+  NotebookLMError,
   addTextSource as addLegacyTextSource,
   addUrlSource as addLegacyUrlSource,
   createNotebook as createLegacyNotebook,
+  deleteSource as deleteLegacySource,
+  getSourceStatus as getLegacySourceStatus,
   listNotebooks as listLegacyNotebooks,
   uploadAudioSource as uploadLegacyAudioSource,
 } from './notebooklm.js';
@@ -16,6 +19,7 @@ import {
   addTextSource as addOfficialTextSource,
   addUrlSource as addOfficialUrlSource,
   createNotebook as createOfficialNotebook,
+  deleteSource as deleteOfficialSource,
   listNotebooks as listOfficialNotebooks,
   uploadAudioSource as uploadOfficialAudioSource,
 } from './official-notebook.js';
@@ -217,10 +221,56 @@ export async function addUrlSourceByMode(notebookId, url, settings, options = {}
     fetchFn: options.fetchFn,
   });
 
+  let sourceState = 'ACTIVE';
+  if (options.waitForActive && !result.isYouTube && result.sourceId) {
+    const sleepFn = options.sleepFn || ((ms) => new Promise((r) => setTimeout(r, ms)));
+    const intervalMs = options.pollOptions?.intervalMs ?? 1500;
+    const maxAttempts = options.pollOptions?.maxAttempts ?? 10;
+    sourceState = 'PROCESSING';
+    for (let i = 0; i < maxAttempts; i++) {
+      if (intervalMs > 0) await sleepFn(intervalMs);
+      const st = await getLegacySourceStatus(notebookId, result.sourceId, accountIndex, {
+        fetchFn: options.fetchFn,
+      }).catch(() => 'UNKNOWN');
+      if (st === 'ACTIVE') {
+        sourceState = 'ACTIVE';
+        break;
+      }
+      if (st === 'FAILED') {
+        throw new NotebookLMError(
+          'SOURCE_FAILED',
+          'NotebookLM 不支持抓取该网页链接（来源处理失败）',
+          { sourceId: result.sourceId }
+        );
+      }
+    }
+  }
+
   return {
     ...result,
-    sourceState: 'ACTIVE',
+    sourceState,
   };
+}
+
+/**
+ * 按当前模式删除指定来源（用于 URL 回退前清理失败条目）
+ */
+export async function deleteSourceByMode(notebookId, sourceId, settings, options = {}) {
+  if (!notebookId || !sourceId) return false;
+  if (isOfficialApiMode(settings)) {
+    return deleteOfficialSource(notebookId, sourceId, settings, {
+      fetchFn: options.fetchFn,
+      authContext: options.authContext,
+      sleepFn: options.sleepFn,
+    });
+  }
+  const accountIndex =
+    typeof options.accountIndex === 'number'
+      ? normalizeAccountIndex(options.accountIndex)
+      : normalizeAccountIndex(settings?.googleAccountIndex);
+  return deleteLegacySource(notebookId, sourceId, accountIndex, {
+    fetchFn: options.fetchFn,
+  });
 }
 
 /**

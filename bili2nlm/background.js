@@ -19,6 +19,7 @@ import {
   addTextSourceByMode,
   addUrlSourceByMode,
   createNotebookByMode,
+  deleteSourceByMode,
   getNotebookHomeUrlForSettings,
   getNotebookOriginsForSettings,
   getRequiredOriginsForSettings,
@@ -35,6 +36,7 @@ import {
   startOAuthLogin,
 } from './utils/official-auth.js';
 import {
+  dispatchToTabClipper,
   extractPageFromTab,
   handleContextMenuClick,
   syncContextMenus,
@@ -45,7 +47,7 @@ import {
   normalizeAccountIndex,
   saveSettings,
 } from './utils/storage.js';
-import { formatClippedPageDocument, parseBatchUrls } from './utils/web-clipper.js';
+import { classifyUrl, formatClippedPageDocument, parseBatchUrls } from './utils/web-clipper.js';
 
 const ext = globalThis.browser ?? globalThis.chrome;
 
@@ -129,7 +131,7 @@ async function recordLastNotebook(notebookId, notebookTitle) {
   await syncContextMenus(ext, resolvedTitle);
 }
 
-async function handleMessage(message) {
+async function handleMessage(message, sender = null) {
   const action = message?.action;
 
   switch (action) {
@@ -459,6 +461,21 @@ async function handleMessage(message) {
           ? normalizeAccountIndex(message.accountIndex)
           : settings.googleAccountIndex;
 
+      const classified = classifyUrl(message.url);
+      const isYouTube = classified.kind === 'youtube';
+      const fallbackTabId =
+        typeof message.tabId === 'number'
+          ? message.tabId
+          : typeof sender?.tab?.id === 'number'
+            ? sender.tab.id
+            : null;
+      const canAutoFallback = Boolean(
+        settings.autoFallbackUrlToMarkdown &&
+          typeof fallbackTabId === 'number' &&
+          !isYouTube &&
+          message.allowFallback !== false
+      );
+
       const fallbackTitle = String(message.title || message.url || '网页剪藏').trim();
       const target = await resolveTargetNotebook(
         { ...message, sourceTitle: fallbackTitle },
@@ -467,28 +484,81 @@ async function handleMessage(message) {
         fallbackTitle
       );
 
-      const uploadResult = await addUrlSourceByMode(
-        target.notebookId,
-        message.url,
-        settings,
-        {
-          displayName: String(message.title || '').trim(),
-          accountIndex,
-        }
-      );
-      await recordLastNotebook(uploadResult.notebookId, target.notebookTitle);
+      try {
+        const uploadResult = await addUrlSourceByMode(
+          target.notebookId,
+          message.url,
+          settings,
+          {
+            displayName: String(message.title || '').trim(),
+            accountIndex,
+            waitForActive: canAutoFallback ? true : undefined,
+          }
+        );
+        await recordLastNotebook(uploadResult.notebookId, target.notebookTitle);
 
-      return {
-        ok: true,
-        apiMode: settings.apiMode,
-        notebookId: uploadResult.notebookId,
-        notebookUrl: uploadResult.url,
-        sourceTitle: uploadResult.sourceTitle,
-        sourceUrl: uploadResult.sourceUrl,
-        isYouTube: uploadResult.isYouTube,
-        sourceState: uploadResult.sourceState || 'ACTIVE',
-        createdNotebook: target.createdNotebook,
-      };
+        return {
+          ok: true,
+          apiMode: settings.apiMode,
+          notebookId: uploadResult.notebookId,
+          notebookUrl: uploadResult.url,
+          sourceTitle: uploadResult.sourceTitle,
+          sourceUrl: uploadResult.sourceUrl,
+          isYouTube: uploadResult.isYouTube,
+          sourceState: uploadResult.sourceState || 'ACTIVE',
+          createdNotebook: target.createdNotebook,
+          fallbackUsed: false,
+        };
+      } catch (err) {
+        const eligibleCode =
+          err?.code === 'SOURCE_FAILED' || err?.code === 'RPC_ERROR' || err?.code === 'API_ERROR';
+        if (!canAutoFallback || !eligibleCode) {
+          throw err;
+        }
+        const failedSourceId = err?.details?.sourceId;
+        if (failedSourceId) {
+          await deleteSourceByMode(target.notebookId, failedSourceId, settings, { accountIndex }).catch(
+            () => {}
+          );
+        }
+        if (message.notifyTabToast) {
+          await dispatchToTabClipper(ext, fallbackTabId, {
+            type: 'TOAST',
+            phase: 'info',
+            message: '原链接不受支持，正在自动改用 Markdown 正文导入...',
+          });
+        }
+        const article = await extractPageFromTab(ext, fallbackTabId);
+        const targetFormat = isOfficialApiMode(settings) ? 'markdown' : 'plain';
+        const mdTitle = String(article.title || fallbackTitle).trim() || '网页剪藏';
+        const mdContent = formatClippedPageDocument({
+          title: mdTitle,
+          url: article.url || message.url || '',
+          bodyMarkdown: article.markdown || '',
+          targetFormat,
+        });
+        const mdUpload = await addTextSourceByMode(
+          target.notebookId,
+          mdTitle,
+          mdContent,
+          settings,
+          { accountIndex }
+        );
+        await recordLastNotebook(mdUpload.notebookId, target.notebookTitle);
+        return {
+          ok: true,
+          apiMode: settings.apiMode,
+          notebookId: mdUpload.notebookId,
+          notebookUrl: mdUpload.url,
+          sourceTitle: mdUpload.sourceTitle,
+          sourceUrl: article.url || message.url,
+          isYouTube: false,
+          sourceState: mdUpload.sourceState || 'ACTIVE',
+          createdNotebook: target.createdNotebook,
+          fallbackUsed: true,
+          fallbackReason: err?.message || '原链接不受支持',
+        };
+      }
     }
 
     case 'IMPORT_CLIPPED_TEXT': {
@@ -609,8 +679,8 @@ async function handleMessage(message) {
   }
 }
 
-ext.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  handleMessage(message)
+ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  handleMessage(message, sender)
     .then((res) => sendResponse(res))
     .catch((err) => {
       console.error('[GNC background]', message?.action, err);

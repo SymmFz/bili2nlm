@@ -314,10 +314,11 @@ export async function pollSourceUntilActive(
     }
 
     if (state === 'FAILED' || state === 'ERROR') {
+      const failedSourceId = cleanName.split('/').pop() || null;
       throw new NotebookLMError(
         'SOURCE_FAILED',
         `官方 API 处理来源失败（state=${state}）`,
-        { source: data }
+        { source: data, sourceId: failedSourceId }
       );
     }
 
@@ -503,6 +504,31 @@ export async function addUrlSource(
     origin: OFFICIAL_WEB_ORIGIN,
     url: buildOfficialNotebookUrl(cleanNotebookId),
   };
+}
+
+/**
+ * 通过官方 API 删除指定来源（用于 URL 回退前清理失败条目）
+ */
+export async function deleteSource(
+  notebookId,
+  sourceId,
+  settings,
+  { fetchFn = fetch, authContext, sleepFn = defaultSleep } = {}
+) {
+  const cleanNotebookId = extractNotebookId(notebookId);
+  const cleanSourceId = String(sourceId || '').trim().split('/').pop();
+  if (!cleanNotebookId || !cleanSourceId) return false;
+  const authCtx = await resolveAuthContext(settings, authContext);
+  await fetchOfficialWithRetry(
+    fetchFn,
+    `${OFFICIAL_API_BASE}/notebooks/${encodeURIComponent(cleanNotebookId)}/sources/${encodeURIComponent(cleanSourceId)}`,
+    {
+      method: 'DELETE',
+      headers: buildAuthHeaders(authCtx, { Accept: 'application/json' }),
+    },
+    { sleepFn, clearAuthOn401: !authContext }
+  );
+  return true;
 }
 
 /**

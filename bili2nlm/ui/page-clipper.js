@@ -135,6 +135,7 @@
         action: 'IMPORT_URL',
         url: targetUrl,
         title: targetTitle,
+        allowFallback: !isLink,
         mode: submitParams.mode,
         notebookId: submitParams.notebookId,
         notebookTitle: submitParams.notebookTitle,
@@ -158,8 +159,11 @@
       res.apiMode === 'official' && res.sourceState === 'PROCESSING'
         ? '已提交，正在后台索引 · '
         : '';
+    const successPrefix = res.fallbackUsed
+      ? '原链接不受支持，已自动改用 Markdown 正文导入！'
+      : '导入成功！';
     panelCtrl.setSuccess(
-      `导入成功！（${stateHint}来源：${res.sourceTitle || '已完成'}）`,
+      `${successPrefix}（${stateHint}来源：${res.sourceTitle || '已完成'}）`,
       res.notebookUrl || ''
     );
   }

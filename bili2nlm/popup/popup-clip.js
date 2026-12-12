@@ -350,6 +350,7 @@ export function initClipTab({
         res = await ext.runtime.sendMessage({
           action: 'IMPORT_URL',
           ...target,
+          tabId: state.tabId,
           url: classified.normalizedUrl || state.pageUrl,
           title: state.pageTitle,
         });
@@ -359,9 +360,12 @@ export function initClipTab({
         showStatus('error', res?.errorMessage || '导入失败');
       } else {
         recordCreatedNotebook(res.createdNotebook);
+        const prefix = res.fallbackUsed
+          ? '原链接不受支持，已自动以 Markdown 正文导入！'
+          : '导入成功！';
         showStatus(
           'success',
-          `导入成功！（来源：${res.sourceTitle || state.pageTitle}）`,
+          `${prefix}（来源：${res.sourceTitle || state.pageTitle}）`,
           res.notebookUrl ? [createLinkAction(res.notebookUrl)] : []
         );
       }

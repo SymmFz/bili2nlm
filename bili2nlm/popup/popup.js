@@ -23,6 +23,7 @@ const panelSettingsEl = document.getElementById('panel-settings');
 const includeTimestampsEl = document.getElementById('include-timestamps');
 const includeAiSummaryEl = document.getElementById('include-ai-summary');
 const compactTriggerEl = document.getElementById('compact-trigger');
+const autoFallbackUrlMdEl = document.getElementById('auto-fallback-url-md');
 const apiModeEl = document.getElementById('api-mode');
 const legacyConfigGroupEl = document.getElementById('legacy-config-group');
 const officialConfigGroupEl = document.getElementById('official-config-group');
@@ -179,6 +180,7 @@ async function init() {
   includeTimestampsEl.checked = settings.includeTimestamps;
   includeAiSummaryEl.checked = settings.includeAiSummary;
   compactTriggerEl.checked = settings.compactTrigger;
+  autoFallbackUrlMdEl.checked = settings.autoFallbackUrlToMarkdown;
   apiModeEl.value = settings.apiMode;
   accountIndexEl.value = String(settings.googleAccountIndex);
   defaultModeEl.value = settings.defaultTargetMode;
@@ -223,6 +225,9 @@ async function init() {
   });
   compactTriggerEl.addEventListener('change', () => {
     persistChange({ compactTrigger: Boolean(compactTriggerEl.checked) });
+  });
+  autoFallbackUrlMdEl.addEventListener('change', () => {
+    persistChange({ autoFallbackUrlToMarkdown: Boolean(autoFallbackUrlMdEl.checked) });
   });
   apiModeEl.addEventListener('change', () => {
     showAuthFeedback('');

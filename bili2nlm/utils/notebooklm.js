@@ -18,8 +18,11 @@ import {
   buildAddUrlSourceParams,
   buildAddYouTubeSourceParams,
   buildCreateNotebookParams,
+  buildDeleteSourceParams,
+  buildGetNotebookParams,
   buildListNotebooksParams,
   buildRegisterFileSourceParams,
+  findLegacySourceStatus,
 } from './rpc-config.js';
 import {
   buildNotebookDirectUrl,
@@ -491,42 +494,19 @@ export async function createNotebook(title, accountIndex = 0, { fetchFn = fetch 
   };
 }
 
-/**
- * 向指定笔记本添加粘贴文本来源
- * @param {string} notebookId
- * @param {string} sourceTitle
- * @param {string} content
- * @param {number} [accountIndex]
- * @param {{ fetchFn?: typeof fetch }} [options]
- */
-export async function addTextSource(
-  notebookId,
-  sourceTitle,
-  content,
-  accountIndex = 0,
-  { fetchFn = fetch } = {}
-) {
+/** 向指定笔记本添加粘贴文本来源 */
+export async function addTextSource(notebookId, sourceTitle, content, accountIndex = 0, { fetchFn = fetch } = {}) {
   const idx = normalizeAccountIndex(accountIndex);
-  if (!notebookId) {
-    throw new NotebookLMError('RPC_ERROR', '缺少目标笔记本 ID');
-  }
-
+  if (!notebookId) throw new NotebookLMError('RPC_ERROR', '缺少目标笔记本 ID');
   const cleanTitle = String(sourceTitle || '').trim() || 'B站视频字幕';
   const cleanContent = String(content || '').trim();
-  if (!cleanContent) {
-    throw new NotebookLMError('RPC_ERROR', '待写入的来源正文为空');
-  }
+  if (!cleanContent) throw new NotebookLMError('RPC_ERROR', '待写入的来源正文为空');
 
   const { tokens } = await callRpc(
     RPC_IDS.ADD_SOURCE,
     buildAddTextSourceParams(notebookId, cleanTitle, cleanContent),
-    {
-      accountIndex: idx,
-      sourcePath: `/notebook/${notebookId}`,
-      fetchFn,
-    }
+    { accountIndex: idx, sourcePath: `/notebook/${notebookId}`, fetchFn }
   );
-
   return {
     notebookId,
     sourceTitle: cleanTitle,
@@ -535,49 +515,54 @@ export async function addTextSource(
   };
 }
 
-/**
- * 向指定笔记本添加网页或 YouTube URL 来源
- * @param {string} notebookId
- * @param {string} rawUrl
- * @param {number} [accountIndex]
- * @param {{ sourceTitle?: string, fetchFn?: typeof fetch }} [options]
- */
-export async function addUrlSource(
-  notebookId,
-  rawUrl,
-  accountIndex = 0,
-  { sourceTitle = '', fetchFn = fetch } = {}
-) {
+/** 向指定笔记本添加网页或 YouTube URL 来源 */
+export async function addUrlSource(notebookId, rawUrl, accountIndex = 0, { sourceTitle = '', fetchFn = fetch } = {}) {
   const idx = normalizeAccountIndex(accountIndex);
-  if (!notebookId) {
-    throw new NotebookLMError('RPC_ERROR', '缺少目标笔记本 ID');
-  }
-
+  if (!notebookId) throw new NotebookLMError('RPC_ERROR', '缺少目标笔记本 ID');
   const classified = classifyUrl(rawUrl);
   if (classified.kind === 'unsupported') {
     throw new NotebookLMError('RPC_ERROR', '不支持的链接格式，仅支持 http/https 链接');
   }
-
   const isYouTube = classified.kind === 'youtube';
   const targetUrl = classified.normalizedUrl;
   const params = isYouTube
     ? buildAddYouTubeSourceParams(notebookId, targetUrl)
     : buildAddUrlSourceParams(notebookId, targetUrl);
 
-  const { tokens } = await callRpc(RPC_IDS.ADD_SOURCE, params, {
+  const { data, tokens } = await callRpc(RPC_IDS.ADD_SOURCE, params, {
     accountIndex: idx,
     sourcePath: `/notebook/${notebookId}`,
     fetchFn,
   });
-
   return {
     notebookId,
+    sourceId: extractRegisteredSourceId(data, targetUrl),
     sourceTitle: String(sourceTitle || '').trim() || targetUrl,
     sourceUrl: targetUrl,
     isYouTube,
     origin: tokens.origin,
     url: buildNotebookDirectUrl(tokens.origin, idx, notebookId),
   };
+}
+
+export async function getSourceStatus(notebookId, sourceId, accountIndex = 0, { fetchFn = fetch } = {}) {
+  if (!notebookId || !sourceId) return 'UNKNOWN';
+  const { data } = await callRpc(RPC_IDS.GET_NOTEBOOK, buildGetNotebookParams(notebookId), {
+    accountIndex: normalizeAccountIndex(accountIndex),
+    sourcePath: `/notebook/${notebookId}`,
+    fetchFn,
+  });
+  return findLegacySourceStatus(data, sourceId);
+}
+
+export async function deleteSource(notebookId, sourceId, accountIndex = 0, { fetchFn = fetch } = {}) {
+  if (!notebookId || !sourceId) return false;
+  await callRpc(RPC_IDS.DELETE_SOURCE, buildDeleteSourceParams(sourceId), {
+    accountIndex: normalizeAccountIndex(accountIndex),
+    sourcePath: `/notebook/${notebookId}`,
+    fetchFn,
+  });
+  return true;
 }
 
 /**

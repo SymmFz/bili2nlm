@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   gcpProjectId: '',
   oauthClientId: '',
   waitForSourceActive: true,
+  autoFallbackUrlToMarkdown: true,
   webClipMode: 'url',
   lastNotebookId: '',
   lastNotebookTitle: '',
@@ -70,6 +71,10 @@ export function normalizeSettings(raw = {}) {
       typeof raw.waitForSourceActive === 'boolean'
         ? raw.waitForSourceActive
         : DEFAULT_SETTINGS.waitForSourceActive,
+    autoFallbackUrlToMarkdown:
+      typeof raw.autoFallbackUrlToMarkdown === 'boolean'
+        ? raw.autoFallbackUrlToMarkdown
+        : DEFAULT_SETTINGS.autoFallbackUrlToMarkdown,
     webClipMode: raw.webClipMode === 'article' ? 'article' : DEFAULT_SETTINGS.webClipMode,
     lastNotebookId: typeof raw.lastNotebookId === 'string' ? raw.lastNotebookId.trim() : '',
     lastNotebookTitle:

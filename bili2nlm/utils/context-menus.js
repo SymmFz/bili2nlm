@@ -244,10 +244,14 @@ export async function handleContextMenuClick(ext, info, tab, { getSettings, impo
         notebookTitle: settings.lastNotebookTitle,
       });
     } else {
-      const targetUrl = route.sourceType === 'link' ? info.linkUrl || pageUrl : pageUrl;
+      const isLink = route.sourceType === 'link';
+      const targetUrl = isLink ? info.linkUrl || pageUrl : pageUrl;
       res = await importUrl({
         url: targetUrl,
-        title: route.sourceType === 'link' ? '' : pageTitle,
+        title: isLink ? '' : pageTitle,
+        tabId: isLink ? undefined : tab.id,
+        allowFallback: !isLink,
+        notifyTabToast: !isLink,
         mode: 'existing',
         notebookId: settings.lastNotebookId,
         notebookTitle: settings.lastNotebookTitle,
@@ -266,7 +270,9 @@ export async function handleContextMenuClick(ext, info, tab, { getSettings, impo
     await dispatchToTabClipper(ext, tab.id, {
       type: 'TOAST',
       phase: 'success',
-      message: `已导入「${targetNotebookLabel}」`,
+      message: res.fallbackUsed
+        ? `原链接不受支持，已自动以 Markdown 正文导入「${targetNotebookLabel}」`
+        : `已导入「${targetNotebookLabel}」`,
       notebookUrl: res.notebookUrl || '',
     });
   } catch (err) {
