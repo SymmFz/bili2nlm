@@ -4,6 +4,8 @@
  * - 支持 URL / 网页正文（Markdown）切换并记住上次选择
  * - 支持已有/新建笔记本导入、手动粘贴文本与批量 URL 导入
  */
+import { getNotebookHomeUrlForSettings } from '../utils/notebook-provider.js';
+import { getAccountEmailMap } from '../utils/storage.js';
 import { classifyUrl, parseBatchUrls } from '../utils/web-clipper.js';
 
 const ext = globalThis.browser ?? globalThis.chrome;
@@ -12,6 +14,8 @@ export function initClipTab({
   getCachedSettings,
   persistSettings,
   onNeedSettings,
+  onRequestPermission,
+  onAccountEmailsUpdated,
   autoLoadNotebooks = true,
 }) {
   const pageBadgeEl = document.getElementById('clip-page-badge');
@@ -54,6 +58,7 @@ export function initClipTab({
     notebooksLoading: false,
     selectedNotebookId: '',
     newNotebookTitle: '',
+    accountEmail: null,
     busy: false,
   };
 
@@ -110,6 +115,30 @@ export function initClipTab({
     return btn;
   }
 
+  function buildErrorActions(res, retryFn) {
+    const settings = getCachedSettings();
+    const isOfficial = settings?.apiMode === 'official';
+    const code = res?.errorCode || '';
+    const actions = [];
+
+    if (code === 'PERMISSION_REQUIRED') {
+      actions.push(createBtnAction('授权', () => onRequestPermission?.()));
+    } else if (!isOfficial && (code === 'AUTH_REQUIRED' || code === 'PAGE_DRIFT')) {
+      const loginUrl = res?.notebookHomeUrl || getNotebookHomeUrlForSettings(settings);
+      actions.push(createLinkAction(loginUrl, '登录 Gemini Notebook ↗'));
+    } else if (
+      code === 'CONFIG_REQUIRED' ||
+      code === 'PERMISSION_DENIED' ||
+      (isOfficial && code === 'AUTH_REQUIRED')
+    ) {
+      actions.push(createBtnAction('前往设置', () => onNeedSettings?.()));
+    }
+    if (retryFn) {
+      actions.push(createBtnAction('重试', retryFn));
+    }
+    return actions;
+  }
+
   function renderWebMode() {
     const isWeb = state.pageKind === 'web';
     webModeRowEl.classList.toggle('hidden', !isWeb);
@@ -154,15 +183,24 @@ export function initClipTab({
 
   function syncEngineBadge(settings) {
     if (settings.apiMode === 'official') {
-      engineBadgeEl.textContent = settings.gcpProjectId ? `官方 API · ${settings.gcpProjectId}` : '官方 API';
+      engineBadgeEl.textContent = settings.gcpProjectId || '官方 API';
+      engineBadgeEl.title = settings.gcpProjectId ? `官方 API · ${settings.gcpProjectId}` : '官方 API';
+    } else if (state.accountEmail) {
+      engineBadgeEl.textContent = state.accountEmail;
+      engineBadgeEl.title = `账号 #${settings.googleAccountIndex ?? 0} (${state.accountEmail})`;
     } else {
-      engineBadgeEl.textContent = `账号 #${settings.googleAccountIndex ?? 0}`;
+      const label = `账号 #${settings.googleAccountIndex ?? 0}`;
+      engineBadgeEl.textContent = label;
+      engineBadgeEl.title = label;
     }
   }
 
   async function loadNotebooks(forceRefresh = false) {
     state.notebooksLoading = true;
     refreshBtn.disabled = true;
+    if (statusBoxEl.classList.contains('error')) {
+      hideStatus();
+    }
     renderNotebooks();
     updateSubmitDisabled();
 
@@ -174,22 +212,37 @@ export function initClipTab({
       state.notebooksLoaded = false;
       renderNotebooks();
       updateSubmitDisabled();
-      const actions = [];
-      if (res?.errorCode === 'PERMISSION_REQUIRED' || res?.errorCode === 'CONFIG_REQUIRED' || res?.errorCode === 'AUTH_REQUIRED') {
-        actions.push(createBtnAction('前往设置', () => onNeedSettings?.()));
-      }
-      actions.push(createBtnAction('重试', () => loadNotebooks(true)));
-      showStatus('error', res?.errorMessage || '获取笔记本列表失败', actions);
+      getAccountEmailMap().then((m) => onAccountEmailsUpdated?.(m)).catch(() => {});
+      showStatus('error', res?.errorMessage || '获取笔记本列表失败', buildErrorActions(res, () => loadNotebooks(true)));
       return;
     }
 
     state.notebooksLoaded = true;
     state.notebooks = res.notebooks || [];
+    state.accountEmail = res.accountEmail || null;
     const settings = getCachedSettings();
-    const hasCurrent = state.notebooks.some((n) => n.id === state.selectedNotebookId);
-    if (!hasCurrent) {
-      const hasLast = settings.lastNotebookId && state.notebooks.some((n) => n.id === settings.lastNotebookId);
-      state.selectedNotebookId = hasLast ? settings.lastNotebookId : state.notebooks[0]?.id || '';
+    syncEngineBadge(settings);
+    getAccountEmailMap().then((m) => onAccountEmailsUpdated?.(m)).catch(() => {});
+
+    if (res.accountFallbackToDefault && state.accountEmail) {
+      showStatus('warn', `当前浏览器仅登录 1 个 Google 账号，已自动回退至 ${state.accountEmail}`);
+    } else {
+      hideStatus();
+    }
+
+    if (state.notebooks.length === 0) {
+      state.targetMode = 'new';
+      state.selectedNotebookId = '';
+      combobox.setSelection({
+        mode: 'new',
+        newNotebookTitle: state.pageTitle || '新建笔记本',
+      });
+    } else {
+      const hasCurrent = state.notebooks.some((n) => n.id === state.selectedNotebookId);
+      if (!hasCurrent) {
+        const hasLast = settings.lastNotebookId && state.notebooks.some((n) => n.id === settings.lastNotebookId);
+        state.selectedNotebookId = hasLast ? settings.lastNotebookId : state.notebooks[0]?.id || '';
+      }
     }
     renderNotebooks();
     updateSubmitDisabled();
@@ -292,7 +345,7 @@ export function initClipTab({
               state.busy = false;
               updateSubmitDisabled();
               if (!fb?.ok) {
-                showStatus('error', fb?.errorMessage || '导入失败');
+                showStatus('error', fb?.errorMessage || '导入失败', buildErrorActions(fb));
                 return;
               }
               recordCreatedNotebook(fb.createdNotebook);
@@ -336,7 +389,7 @@ export function initClipTab({
       }
 
       if (!res?.ok) {
-        showStatus('error', res?.errorMessage || '导入失败');
+        showStatus('error', res?.errorMessage || '导入失败', buildErrorActions(res, handleCurrentPageImport));
       } else {
         recordCreatedNotebook(res.createdNotebook);
         const msg = res.fallbackUsed
@@ -420,7 +473,7 @@ export function initClipTab({
         bodyMarkdown: body,
       });
       if (!res?.ok) {
-        showStatus('error', res?.errorMessage || '导入文本失败');
+        showStatus('error', res?.errorMessage || '导入文本失败', buildErrorActions(res));
         return;
       }
       manualTextBodyEl.value = '';
@@ -450,7 +503,7 @@ export function initClipTab({
         urls: raw,
       });
       if (!res?.ok) {
-        showStatus('error', res?.errorMessage || '批量导入失败');
+        showStatus('error', res?.errorMessage || '批量导入失败', buildErrorActions(res));
         return;
       }
       recordCreatedNotebook(res.createdNotebook);
@@ -482,11 +535,14 @@ export function initClipTab({
 
   return {
     onSettingsUpdated(nextSettings, { reloadNotebooks = false } = {}) {
-      syncEngineBadge(nextSettings);
       if (reloadNotebooks) {
         state.notebooksLoaded = false;
         state.selectedNotebookId = '';
+        state.accountEmail = null;
+        syncEngineBadge(nextSettings);
         loadNotebooks(true);
+      } else {
+        syncEngineBadge(nextSettings);
       }
     },
   };

@@ -42,9 +42,12 @@ import {
   syncContextMenus,
 } from './utils/context-menus.js';
 import {
+  getAccountEmailMap,
   getSettings,
   mergeSettingsPatch,
   normalizeAccountIndex,
+  saveAccountEmail,
+  saveLastOAuthError,
   saveSettings,
 } from './utils/storage.js';
 import { classifyUrl, formatClippedPageDocument, parseBatchUrls } from './utils/web-clipper.js';
@@ -77,7 +80,7 @@ async function ensureHostPermissionsOrError(origins, hintPrefix = '') {
   return {
     ok: false,
     errorCode: 'PERMISSION_REQUIRED',
-    errorMessage: `${label}，请点击浏览器右上角 Gemini Notebook Clipper 扩展图标，在「设置」中点击「立即授权站点权限」后再重试。`,
+    errorMessage: `${label}，请点击扩展弹窗顶部的「授权」按钮后再重试。`,
     details: { missingOrigins: permissions.missingOrigins },
   };
 }
@@ -199,7 +202,13 @@ async function handleMessage(message, sender = null) {
         patch.oauthClientId = message.oauthClientId;
       }
       const settings = Object.keys(patch).length > 0 ? await saveSettings(patch) : await getSettings();
-      await startOAuthLogin({ clientId: settings.oauthClientId, interactive: true });
+      try {
+        await startOAuthLogin({ clientId: settings.oauthClientId, interactive: true });
+        await saveLastOAuthError('');
+      } catch (err) {
+        await saveLastOAuthError(err?.message || 'Google OAuth 授权失败，请重试。');
+        throw err;
+      }
       const authStatus = await getAuthStatusSummary(settings);
       return {
         ok: true,
@@ -347,14 +356,29 @@ async function handleMessage(message, sender = null) {
           ? normalizeAccountIndex(message.accountIndex)
           : settings.googleAccountIndex;
 
-      const result = await listNotebooksByMode(settings, {
-        accountIndex,
-        forceRefresh: Boolean(message.forceRefresh),
-      });
-
+      let result;
+      try {
+        result = await listNotebooksByMode(settings, {
+          accountIndex,
+          forceRefresh: Boolean(message.forceRefresh),
+        });
+      } catch (err) {
+        if (!isOfficialApiMode(settings) && err?.code === 'AUTH_REQUIRED') {
+          await saveAccountEmail(accountIndex, '');
+        }
+        throw err;
+      }
+      let accountFallbackToDefault = false;
+      if (!isOfficialApiMode(settings) && result.accountEmail) {
+        const emailMap = await saveAccountEmail(accountIndex, result.accountEmail);
+        accountFallbackToDefault = Boolean(
+          accountIndex > 0 && emailMap['0'] && emailMap['0'] === result.accountEmail
+        );
+      }
       return {
         ok: true,
         ...result,
+        accountFallbackToDefault,
         notebookHomeUrl: getNotebookHomeUrlForSettings(settings, accountIndex),
       };
     }

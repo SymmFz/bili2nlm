@@ -5,6 +5,8 @@
 const ext = globalThis.browser ?? globalThis.chrome;
 
 export const STORAGE_KEY = 'bili2nlm_settings';
+export const ACCOUNT_EMAILS_KEY = 'gnc_account_emails';
+export const LAST_OAUTH_ERROR_KEY = 'gnc_last_oauth_error';
 
 export const DEFAULT_SETTINGS = Object.freeze({
   apiMode: 'legacy',
@@ -161,4 +163,45 @@ export function buildNotebookDirectUrl(origin, accountIndex = 0, notebookId) {
   return idx > 0
     ? `${cleanOrigin}/notebook/${safeId}?authuser=${idx}`
     : `${cleanOrigin}/notebook/${safeId}`;
+}
+
+export async function getAccountEmailMap() {
+  if (!ext?.storage?.local) return {};
+  const res = await ext.storage.local.get(ACCOUNT_EMAILS_KEY);
+  const raw = res?.[ACCOUNT_EMAILS_KEY];
+  return raw && typeof raw === 'object' ? { ...raw } : {};
+}
+
+export async function saveAccountEmail(accountIndex, email) {
+  if (!ext?.storage?.local) return {};
+  const key = String(normalizeAccountIndex(accountIndex));
+  const map = await getAccountEmailMap();
+  const clean = typeof email === 'string' ? email.trim() : '';
+  if (clean) {
+    map[key] = clean;
+  } else {
+    delete map[key];
+  }
+  await ext.storage.local.set({ [ACCOUNT_EMAILS_KEY]: map });
+  return map;
+}
+
+export async function saveLastOAuthError(message) {
+  if (!ext?.storage?.local) return;
+  const clean = typeof message === 'string' ? message.trim() : '';
+  if (clean) {
+    await ext.storage.local.set({ [LAST_OAUTH_ERROR_KEY]: clean });
+  } else {
+    await ext.storage.local.remove(LAST_OAUTH_ERROR_KEY);
+  }
+}
+
+export async function consumeLastOAuthError() {
+  if (!ext?.storage?.local) return '';
+  const res = await ext.storage.local.get(LAST_OAUTH_ERROR_KEY);
+  const msg = typeof res?.[LAST_OAUTH_ERROR_KEY] === 'string' ? res[LAST_OAUTH_ERROR_KEY] : '';
+  if (msg) {
+    await ext.storage.local.remove(LAST_OAUTH_ERROR_KEY);
+  }
+  return msg;
 }

@@ -134,7 +134,9 @@ body {
   border-radius: 999px;
   background: var(--popup-badge-bg);
   color: var(--popup-badge-text);
+  white-space: nowrap;
 }
+.engine-badge { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
 .page-badge.warn { background: var(--popup-warn-bg); color: var(--popup-warn-text); }
 .page-title { font-size: 13px; font-weight: 600; word-break: break-word; }
 .page-url {

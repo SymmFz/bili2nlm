@@ -5,6 +5,8 @@ import {
 } from '../utils/notebook-provider.js';
 import { getAuthStatusSummary, getOAuthRedirectUri } from '../utils/official-auth.js';
 import {
+  consumeLastOAuthError,
+  getAccountEmailMap,
   getSettings,
   mergeSettingsPatch,
   normalizeAccountIndex,
@@ -37,6 +39,7 @@ const oauthLoginBtnEl = document.getElementById('oauth-login-btn');
 const oauthLogoutBtnEl = document.getElementById('oauth-logout-btn');
 const waitSourceActiveEl = document.getElementById('wait-source-active');
 const oauthRedirectUriEl = document.getElementById('oauth-redirect-uri');
+const officialSetupGuideEl = document.getElementById('official-setup-guide');
 const copyRedirectBtnEl = document.getElementById('copy-redirect-btn');
 const manualTokenInputEl = document.getElementById('manual-token-input');
 const saveManualTokenBtnEl = document.getElementById('save-manual-token-btn');
@@ -93,10 +96,25 @@ function updateModeVisibility(settings) {
   openNlmLinkEl.href = getNotebookHomeUrlForSettings(settings);
 }
 
+function renderAccountIndexOptions(emailMap = {}) {
+  for (const opt of accountIndexEl.options) {
+    const idx = Number(opt.value);
+    const email = emailMap[String(idx)];
+    if (email) {
+      opt.textContent = `账号 #${idx}（${email}）`;
+    } else {
+      opt.textContent = idx === 0 ? '账号 #0（默认）' : `账号 #${idx}`;
+    }
+  }
+}
+
 function renderAuthStatus(authStatus) {
   officialAuthStatusEl.className = 'auth-status-pill';
   const showLogout = Boolean(authStatus?.authenticated || authStatus?.expired);
   oauthLogoutBtnEl.classList.toggle('hidden', !showLogout);
+  if (officialSetupGuideEl) {
+    officialSetupGuideEl.open = !authStatus?.authenticated;
+  }
 
   if (!authStatus?.configured) {
     officialAuthStatusEl.classList.add('idle');
@@ -120,12 +138,29 @@ function renderAuthStatus(authStatus) {
 }
 
 async function refreshPermissionBanner() {
-  if (!ext?.permissions?.contains) return;
+  if (!ext?.permissions?.contains) return true;
   try {
     const granted = await ext.permissions.contains({ origins: ALL_HOST_ORIGINS });
     permissionBannerEl.classList.toggle('hidden', Boolean(granted));
+    return Boolean(granted);
   } catch {
     permissionBannerEl.classList.add('hidden');
+    return true;
+  }
+}
+
+async function requestAllHostPermissions() {
+  if (!ext?.permissions?.request) return false;
+  try {
+    await ext.permissions.request({ origins: ALL_HOST_ORIGINS });
+    const granted = await refreshPermissionBanner();
+    if (granted) {
+      clipTabCtrl?.onSettingsUpdated(cachedSettings, { reloadNotebooks: true });
+    }
+    return granted;
+  } catch (err) {
+    console.error('[GNC popup] permission request failed', err);
+    return false;
   }
 }
 
@@ -186,6 +221,7 @@ async function init() {
   oauthRedirectUriEl.value = getOAuthRedirectUri() || '需先授予 identity 权限后查看';
 
   updateModeVisibility(settings);
+  renderAccountIndexOptions(await getAccountEmailMap());
   renderAuthStatus(await getAuthStatusSummary(settings));
   await refreshPermissionBanner();
 
@@ -197,11 +233,20 @@ async function init() {
       openSettingsInitially = true;
     }
   }
+  const lastOAuthError = await consumeLastOAuthError();
+  if (lastOAuthError) {
+    showAuthFeedback(lastOAuthError);
+    if (isOfficialApiMode(settings)) {
+      openSettingsInitially = true;
+    }
+  }
 
   clipTabCtrl = initClipTab({
     getCachedSettings: () => cachedSettings,
     persistSettings: (partial) => persistChange(partial),
     onNeedSettings: () => switchMainTab('settings'),
+    onRequestPermission: requestAllHostPermissions,
+    onAccountEmailsUpdated: renderAccountIndexOptions,
     autoLoadNotebooks: !openSettingsInitially,
   });
 
@@ -333,15 +378,7 @@ async function init() {
     }
   });
 
-  grantPermBtnEl.addEventListener('click', async () => {
-    if (!ext?.permissions?.request) return;
-    try {
-      await ext.permissions.request({ origins: ALL_HOST_ORIGINS });
-      await refreshPermissionBanner();
-    } catch (err) {
-      console.error('[GNC popup] permission request failed', err);
-    }
-  });
+  grantPermBtnEl.addEventListener('click', requestAllHostPermissions);
 }
 
 init();

@@ -364,7 +364,10 @@
           statusActions.appendChild(permBtn);
         }
 
-        if (state.errorCode === 'AUTH_REQUIRED' && state.apiMode !== 'official') {
+        if (
+          state.apiMode !== 'official' &&
+          (state.errorCode === 'AUTH_REQUIRED' || state.errorCode === 'PAGE_DRIFT')
+        ) {
           const loginLink = document.createElement('a');
           loginLink.className = 'action-link';
           loginLink.href = state.notebookHomeUrl;
@@ -446,14 +449,16 @@
       applySettings(settingsRes) {
         if (!settingsRes?.ok || !settingsRes.settings) return;
         const nextApiMode = settingsRes.settings.apiMode === 'official' ? 'official' : 'legacy';
-        if (state.apiMode !== nextApiMode) {
+        const nextAccountIndex = settingsRes.settings.googleAccountIndex ?? 0;
+        if (state.apiMode !== nextApiMode || state.accountIndex !== nextAccountIndex) {
           state.notebooksLoaded = false;
           state.notebooks = [];
           state.selectedNotebookId = '';
+          state.accountEmail = null;
         }
         state.apiMode = nextApiMode;
         state.gcpProjectId = settingsRes.settings.gcpProjectId || '';
-        state.accountIndex = settingsRes.settings.googleAccountIndex ?? 0;
+        state.accountIndex = nextAccountIndex;
         state.lastNotebookId = settingsRes.settings.lastNotebookId || '';
         state.notebookHomeUrl = settingsRes.notebookHomeUrl || state.notebookHomeUrl;
         combobox.setSelection({
@@ -490,10 +495,16 @@
         state.accountEmail = res.accountEmail || null;
         state.notebookHomeUrl = res.notebookHomeUrl || state.notebookHomeUrl;
 
-        const hasCurrent = state.notebooks.some((n) => n.id === state.selectedNotebookId);
-        if (!hasCurrent) {
-          const hasLast = state.lastNotebookId && state.notebooks.some((n) => n.id === state.lastNotebookId);
-          state.selectedNotebookId = hasLast ? state.lastNotebookId : state.notebooks[0]?.id || '';
+        if (state.notebooks.length === 0) {
+          state.mode = 'new';
+          state.selectedNotebookId = '';
+          combobox.setSelection({ mode: 'new', newNotebookTitle: state.newNotebookTitle });
+        } else {
+          const hasCurrent = state.notebooks.some((n) => n.id === state.selectedNotebookId);
+          if (!hasCurrent) {
+            const hasLast = state.lastNotebookId && state.notebooks.some((n) => n.id === state.lastNotebookId);
+            state.selectedNotebookId = hasLast ? state.lastNotebookId : state.notebooks[0]?.id || '';
+          }
         }
         render();
         return true;
@@ -565,7 +576,15 @@
     return api;
   }
 
-  function showToast({ phase = 'info', message = '', notebookUrl = '', autoHideMs } = {}) {
+  function showToast({
+    phase = 'info',
+    message = '',
+    notebookUrl = '',
+    actionLabel = '',
+    actionUrl = '',
+    actionCommand = '',
+    autoHideMs,
+  } = {}) {
     if (!document.documentElement) return;
     let host = document.getElementById(TOAST_HOST_ID);
     if (!host) {
@@ -591,14 +610,24 @@
     msgSpan.textContent = message;
     box.appendChild(msgSpan);
 
-    if (notebookUrl) {
+    const linkUrl = notebookUrl || actionUrl;
+    if (linkUrl) {
       const link = document.createElement('a');
-      link.className = 'toast-link';
-      link.href = notebookUrl;
+      link.className = phase === 'error' ? 'toast-link is-action' : 'toast-link';
+      link.href = linkUrl;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
-      link.textContent = '打开笔记本 ↗';
+      link.textContent = actionLabel || '打开笔记本 ↗';
       box.appendChild(link);
+    } else if (actionCommand && actionLabel) {
+      const actBtn = document.createElement('button');
+      actBtn.type = 'button';
+      actBtn.className = 'toast-link is-action';
+      actBtn.textContent = actionLabel;
+      actBtn.addEventListener('click', () => {
+        ext.runtime.sendMessage({ action: actionCommand }).catch(() => {});
+      });
+      box.appendChild(actBtn);
     }
 
     const closeBtn = document.createElement('button');

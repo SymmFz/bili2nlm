@@ -534,6 +534,7 @@
     .toast-msg { flex: 1; min-width: 0; word-break: break-word; }
     .toast-link {
       flex-shrink: 0;
+      border: none;
       padding: 4px 9px;
       border-radius: 6px;
       background: #137333;
@@ -541,7 +542,9 @@
       text-decoration: none;
       font-size: 12px;
       font-weight: 600;
+      cursor: pointer;
     }
+    .toast-link.is-action { background: #1a73e8; }
     .toast-close {
       border: none;
       background: transparent;

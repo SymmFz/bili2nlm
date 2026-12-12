@@ -2,6 +2,7 @@
  * 右键双路径菜单注册、动态标题刷新与按需脚本注入调度模块
  */
 
+import { getNotebookHomeUrlForSettings } from './notebook-provider.js';
 import {
   CONTEXT_MENU_IDS,
   classifyUrl,
@@ -260,11 +261,26 @@ export async function handleContextMenuClick(ext, info, tab, { getSettings, impo
     }
 
     if (!res?.ok) {
-      await dispatchToTabClipper(ext, tab.id, {
+      const code = res?.errorCode || '';
+      const isOfficial = settings.apiMode === 'official';
+      const toastPayload = {
         type: 'TOAST',
         phase: 'error',
         message: res?.errorMessage || '导入 Gemini Notebook 失败',
-      });
+      };
+      if (!isOfficial && (code === 'AUTH_REQUIRED' || code === 'PAGE_DRIFT')) {
+        toastPayload.actionLabel = '登录 ↗';
+        toastPayload.actionUrl = res?.notebookHomeUrl || getNotebookHomeUrlForSettings(settings);
+      } else if (
+        code === 'PERMISSION_REQUIRED' ||
+        code === 'CONFIG_REQUIRED' ||
+        code === 'PERMISSION_DENIED' ||
+        (isOfficial && code === 'AUTH_REQUIRED')
+      ) {
+        toastPayload.actionLabel = '前往设置';
+        toastPayload.actionCommand = 'OPEN_OPTIONS';
+      }
+      await dispatchToTabClipper(ext, tab.id, toastPayload);
       return;
     }
 
