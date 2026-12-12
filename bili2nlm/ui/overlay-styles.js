@@ -277,8 +277,13 @@
       padding-bottom: 9px;
     }
     .panel-title-wrap { min-width: 0; flex: 1; }
-    .panel-brand { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; color: var(--b2n-text); }
+    .panel-brand { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13.5px; font-weight: 600; color: var(--b2n-text); white-space: nowrap; }
+    .panel-brand > span:first-child { flex-shrink: 0; }
     .account-badge {
+      max-width: 150px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
       font-size: 11px;
       font-weight: 500;
       color: var(--b2n-badge-text);
@@ -366,18 +371,20 @@
     }
     .nb-combo-icon { flex-shrink: 0; color: var(--b2n-text-hint); }
     .nb-combo-chip {
-      flex-shrink: 0; max-width: 62%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      flex-shrink: 0; max-width: 68%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
       font-size: 12px; font-weight: 500; padding: 2px 7px; border-radius: 5px;
       background: var(--b2n-surface-muted); color: var(--b2n-text);
     }
+    .nb-combo-control.has-chip .nb-combo-chip { max-width: calc(100% - 48px); }
     .nb-combo-chip.is-new {
       background: rgba(66, 133, 244, 0.16); color: #1a73e8; font-weight: 600;
     }
     :host(.bili2nlm-dark) .nb-combo-chip.is-new { color: #8ab4f8; background: rgba(138, 180, 248, 0.18); }
     .nb-combo-input {
-      flex: 1; min-width: 68px; height: 100%; border: none; outline: none;
+      flex: 1; min-width: 48px; height: 100%; border: none; outline: none;
       background: transparent; color: var(--b2n-text); font-size: 12.5px; font-family: inherit;
     }
+    .nb-combo-control.has-chip .nb-combo-input { min-width: 4px; }
     .nb-combo-input::placeholder { color: var(--b2n-text-hint); }
     .nb-combo-toggle {
       flex-shrink: 0; width: 22px; height: 22px; border: none; border-radius: 5px;
@@ -388,7 +395,7 @@
     .nb-combo-dropdown {
       display: flex; flex-direction: column; max-height: 210px;
       border: 1px solid var(--b2n-border); border-radius: 8px;
-      background: var(--b2n-surface); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
+      background: var(--b2n-surface); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
       overflow: hidden;
     }
     .nb-combo-list { overflow-y: auto; flex: 1; min-height: 0; padding: 4px; display: flex; flex-direction: column; gap: 2px; }
@@ -403,7 +410,7 @@
     .nb-combo-item-main { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
     .nb-combo-emoji { flex-shrink: 0; }
     .nb-combo-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .nb-combo-mark { background: rgba(251, 114, 153, 0.24); color: inherit; border-radius: 2px; padding: 0 1px; }
+    .nb-combo-mark { background: rgba(66, 133, 244, 0.2); color: inherit; border-radius: 2px; padding: 0 1px; }
     .nb-combo-meta { flex-shrink: 0; display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--b2n-text-muted); }
     .nb-combo-pill { padding: 1px 5px; border-radius: 999px; background: var(--b2n-badge-bg); color: var(--b2n-badge-text); font-size: 10.5px; }
     .nb-combo-check { color: #1a73e8; font-weight: 700; }
@@ -416,19 +423,9 @@
     :host(.bili2nlm-dark) .nb-combo-create { color: #8ab4f8; }
     .nb-combo-create:hover, .nb-combo-create.is-active { background: rgba(66, 133, 244, 0.12); }
     .nb-combo-create-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .options-group { display: flex; flex-direction: column; gap: 6px; }
-    .options-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 6px 8px;
-      background: var(--b2n-surface-subtle);
-      border: 1px solid var(--b2n-border-soft);
-      border-radius: 7px;
-      font-size: 12px;
-    }
+    .options-group { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 2px 0; font-size: 12px; }
     .checkbox-label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; color: var(--b2n-text); }
-    .checkbox-label input[type="checkbox"] { accent-color: #fb7299; cursor: pointer; }
+    .checkbox-label input[type="checkbox"] { accent-color: #1a73e8; cursor: pointer; }
     .hint-text { font-size: 11px; color: var(--b2n-text-hint); }
     .preview-box {
       padding: 7px 9px;
@@ -441,19 +438,20 @@
       max-height: 76px;
       overflow-y: auto;
     }
+    .preview-link-row { display: flex; align-items: flex-start; gap: 6px; }
     .primary-btn {
       width: 100%;
       height: 36px;
       border: none;
       border-radius: 8px;
-      background: linear-gradient(135deg, #fb7299, #4285f4);
+      background: #1a73e8;
       color: #ffffff;
       font-size: 13px;
       font-weight: 600;
       cursor: pointer;
-      transition: opacity 0.15s ease;
+      transition: background-color 0.15s ease;
     }
-    .primary-btn:hover:not(:disabled) { opacity: 0.92; }
+    .primary-btn:hover:not(:disabled) { background: #1666d1; }
     .primary-btn:disabled { opacity: 0.55; cursor: not-allowed; }
     .secondary-btn {
       width: 100%;
@@ -530,7 +528,7 @@
       border-color: rgba(255, 255, 255, 0.16);
       box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
     }
-    .toast.success { border-color: #34a853; }
+    .toast.success { border-color: rgba(30, 142, 62, 0.35); }
     .toast.error { border-color: #d93025; color: #b3261e; }
     :host(.bili2nlm-dark) .toast.error { color: #f28b82; }
     .toast-msg { flex: 1; min-width: 0; word-break: break-word; }

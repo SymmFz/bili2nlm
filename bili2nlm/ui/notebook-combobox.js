@@ -201,29 +201,36 @@
     function syncControlDisplay() {
       if (state.open) {
         chip.classList.add('hidden');
-        input.placeholder = '搜索已有笔记本，或输入新名称创建...';
+        control.classList.remove('has-chip');
+        input.placeholder = '搜索或输入新名称...';
         return;
       }
       input.value = '';
       if (state.loading) {
         chip.classList.add('hidden');
-        input.placeholder = '正在加载笔记本列表...';
+        control.classList.remove('has-chip');
+        input.placeholder = '加载中...';
         return;
       }
-      input.placeholder = '搜索或新建...';
       if (state.mode === 'new') {
         const title = state.newNotebookTitle || state.defaultNewTitle || '新建笔记本';
         chip.className = 'nb-combo-chip is-new';
-        chip.textContent = `＋ ${title}`;
+        chip.textContent = `+ ${title}`;
         chip.title = `新建笔记本：${title}`;
+        control.classList.add('has-chip');
+        input.placeholder = '';
       } else {
         const nb = getSelectedNotebook();
         if (nb) {
           chip.className = 'nb-combo-chip';
           chip.textContent = `${nb.emoji || '📓'} ${nb.title}`;
           chip.title = nb.title;
+          control.classList.add('has-chip');
+          input.placeholder = '';
         } else {
           chip.classList.add('hidden');
+          control.classList.remove('has-chip');
+          input.placeholder = '搜索或新建...';
         }
       }
     }
@@ -306,13 +313,13 @@
 
           const meta = document.createElement('span');
           meta.className = 'nb-combo-meta';
-          if (nb.isLastUsed) {
+          if (nb.isLastUsed && !isSelected) {
             const pill = document.createElement('span');
             pill.className = 'nb-combo-pill';
-            pill.textContent = '上次使用';
+            pill.textContent = '最近';
             meta.appendChild(pill);
           } else if (typeof nb.sourceCount === 'number') {
-            meta.textContent = `${nb.sourceCount} 来源`;
+            meta.textContent = `${nb.sourceCount} 项`;
           }
           if (isSelected) {
             const check = document.createElement('span');
@@ -340,10 +347,10 @@
         if (state.activeIndex === createIdx) createBtn.classList.add('is-active');
         const plus = document.createElement('span');
         plus.className = 'nb-combo-plus';
-        plus.textContent = '＋';
+        plus.textContent = '+';
         const label = document.createElement('span');
         label.className = 'nb-combo-create-text';
-        label.textContent = `新建笔记本「${vm.createOption.title}」`;
+        label.textContent = `新建「${vm.createOption.title}」`;
         createBtn.appendChild(plus);
         createBtn.appendChild(label);
         createBtn.addEventListener('mousedown', (e) => {
@@ -354,6 +361,8 @@
       } else {
         footerEl.classList.add('hidden');
       }
+
+      listEl.querySelector('.is-active')?.scrollIntoView({ block: 'nearest' });
     }
 
     function openDropdown() {
