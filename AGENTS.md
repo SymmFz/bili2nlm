@@ -5,7 +5,6 @@ Firefox MV3 扩展，将 B 站、YouTube 与网页内容导入 Google Gemini Not
 ## 指路标
 - `bili2nlm/`：扩展源码（双引擎统一由 `utils/notebook-provider.js` 分发）
 - `tests/`：Node 原生单元测试（`node:test`）
-- `docs/HANDOFF.md`：当前升级需求与里程碑（M1 / M2 / M3）
 
 ## 验证
 - 检查与单测：`npm run check && npm test && npm run lint`
