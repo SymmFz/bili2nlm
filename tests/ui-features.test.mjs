@@ -84,8 +84,9 @@ test('computePanelPosition keeps panel strictly within viewport across edge case
   assert.equal(below.placement, 'below');
   assert.equal(below.left, 100);
   assert.equal(below.top, 118);
+  assert.equal(below.bottom, null);
 
-  // 2. Trigger near bottom: flips above and stays inside viewport
+  // 2. Trigger near bottom: flips above with exact bottom anchor and stays inside viewport
   const above = computePanelPosition({
     triggerRect: { left: 100, right: 220, top: 680, bottom: 710 },
     panelWidth: 376,
@@ -95,7 +96,32 @@ test('computePanelPosition keeps panel strictly within viewport across edge case
   });
   assert.equal(above.placement, 'above');
   assert.equal(above.top, 680 - 8 - 360);
+  assert.equal(above.bottom, 800 - (680 - 8));
   assert.ok(above.top >= 12);
+
+  // 2b. Compact panel (~200px) above trigger below video stays flush (8px gap), never inflated to 320px
+  const compactAbove = computePanelPosition({
+    triggerRect: { left: 420, right: 540, top: 740, bottom: 770 },
+    panelWidth: 376,
+    panelHeight: 200,
+    viewportWidth: 1440,
+    viewportHeight: 900,
+  });
+  assert.equal(compactAbove.placement, 'above');
+  assert.equal(compactAbove.top, 740 - 8 - 200);
+  assert.equal(compactAbove.bottom, 900 - (740 - 8));
+
+  // 2c. Compact panel (~200px) fits below when 240px space is available
+  const compactBelow = computePanelPosition({
+    triggerRect: { left: 420, right: 540, top: 610, bottom: 640 },
+    panelWidth: 376,
+    panelHeight: 200,
+    viewportWidth: 1440,
+    viewportHeight: 900,
+  });
+  assert.equal(compactBelow.placement, 'below');
+  assert.equal(compactBelow.top, 648);
+  assert.equal(compactBelow.bottom, null);
 
   // 3. Trigger near bottom-right (e.g., floating compact button): right-aligned & above
   const bottomRight = computePanelPosition({

@@ -702,8 +702,14 @@
     const renderedHeight = Math.min(safePanelHeight, finalMaxHeight);
     const finalLeft = Math.round(clampNumber(left, margin, Math.max(margin, safeVw - margin - effectiveWidth)));
     const finalTop = Math.round(clampNumber(top, margin, Math.max(margin, safeVh - margin - renderedHeight)));
+    const finalBottom =
+      placement === 'above'
+        ? Math.round(
+            clampNumber(safeVh - (triggerRect.top - gap), margin, Math.max(margin, safeVh - margin - renderedHeight))
+          )
+        : null;
 
-    return { left: finalLeft, top: finalTop, maxHeight: finalMaxHeight, placement };
+    return { left: finalLeft, top: finalTop, bottom: finalBottom, maxHeight: finalMaxHeight, placement };
   }
 
   function stepAsymptoticProgress(current, cap, factor = 0.08) {

@@ -659,20 +659,26 @@
       const prevMaxHeight = panelEl.style.maxHeight;
       panelEl.style.maxHeight = 'none';
       const panelWidth = panelEl.offsetWidth || 376;
-      const panelHeight = Math.max(panelEl.scrollHeight || 0, panelEl.offsetHeight || 0, 320);
+      const panelHeight = Math.max(panelEl.scrollHeight || 0, panelEl.offsetHeight || 0);
       panelEl.style.maxHeight = prevMaxHeight;
 
       const pos = styles.computePanelPosition({
         triggerRect: rect,
         panelWidth,
         panelHeight,
-        viewportWidth: window.innerWidth,
-        viewportHeight: window.innerHeight,
+        viewportWidth: document.documentElement?.clientWidth || window.innerWidth,
+        viewportHeight: document.documentElement?.clientHeight || window.innerHeight,
       });
 
       panelEl.style.left = `${pos.left}px`;
-      panelEl.style.top = `${pos.top}px`;
-      panelEl.style.bottom = 'auto';
+      panelEl.style.right = 'auto';
+      if (pos.placement === 'above' && typeof pos.bottom === 'number') {
+        panelEl.style.top = 'auto';
+        panelEl.style.bottom = `${pos.bottom}px`;
+      } else {
+        panelEl.style.top = `${pos.top}px`;
+        panelEl.style.bottom = 'auto';
+      }
       panelEl.style.maxHeight = `${pos.maxHeight}px`;
     }
 
@@ -686,7 +692,7 @@
     }
 
     window.addEventListener('resize', schedule);
-    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('scroll', schedule, { passive: true, capture: true });
     return { update, schedule };
   }
 
