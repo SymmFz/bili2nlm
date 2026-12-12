@@ -14,8 +14,23 @@
   let panelCtrl = null;
   let currentCmd = null;
   let pageMode = 'url';
+  let activeImport = null;
+
+  function truncateLabel(text, maxLen = 16) {
+    const clean = String(text || '').trim();
+    if (!clean) return '';
+    return clean.length > maxLen ? `${clean.slice(0, maxLen)}…` : clean;
+  }
 
   function closePicker() {
+    if (activeImport && !activeImport.done && !activeImport.detached) {
+      activeImport.detached = true;
+      const suffix = activeImport.targetLabel ? `到「${activeImport.targetLabel}」` : '';
+      uiLib.showToast({
+        phase: 'info',
+        message: `正在后台导入${suffix}...`,
+      });
+    }
     const host = pickerHost;
     pickerHost = null;
     panelCtrl = null;
@@ -102,70 +117,128 @@
       return;
     }
 
-    panelCtrl.setBusy(true, '正在导入到 Gemini Notebook...');
+    const runPanel = panelCtrl;
+    const runCmd = currentCmd;
+    const rawLabel =
+      submitParams.mode === 'new'
+        ? submitParams.newNotebookTitle || runCmd.title || ''
+        : submitParams.notebookTitle || '';
+    const importRun = {
+      done: false,
+      detached: false,
+      targetLabel: truncateLabel(rawLabel, 16),
+      apiMode: runPanel.state?.apiMode || 'legacy',
+      notebookHomeUrl: runPanel.state?.notebookHomeUrl || 'https://notebook.google.com/',
+    };
+    activeImport = importRun;
+
+    runPanel.setBusy(true, '正在导入到 Gemini Notebook...');
 
     let res;
-    if (currentCmd.sourceType === 'selection') {
-      res = await ext.runtime.sendMessage({
-        action: 'IMPORT_CLIPPED_TEXT',
-        title: currentCmd.title || document.title,
-        url: currentCmd.pageUrl || location.href,
-        selectionText: currentCmd.selectionText || '',
-        mode: submitParams.mode,
-        notebookId: submitParams.notebookId,
-        notebookTitle: submitParams.notebookTitle,
-        newNotebookTitle: submitParams.newNotebookTitle || currentCmd.title,
-      });
-    } else if (currentCmd.sourceType === 'page' && !currentCmd.isYouTube && pageMode === 'article') {
-      const extracted = globalThis.__GNC_EXTRACT_PAGE__?.() || {
-        title: document.title,
-        url: location.href,
-        markdown: document.body?.innerText || '',
-      };
-      res = await ext.runtime.sendMessage({
-        action: 'IMPORT_CLIPPED_TEXT',
-        title: extracted.title || currentCmd.title || document.title,
-        url: extracted.url || location.href,
-        bodyMarkdown: extracted.markdown || '',
-        mode: submitParams.mode,
-        notebookId: submitParams.notebookId,
-        notebookTitle: submitParams.notebookTitle,
-        newNotebookTitle: submitParams.newNotebookTitle || extracted.title,
-      });
-    } else {
-      const isLink = currentCmd.sourceType === 'link';
-      const targetUrl = isLink ? currentCmd.url : currentCmd.pageUrl || location.href;
-      const targetTitle = isLink ? '' : currentCmd.title || document.title || targetUrl;
-      res = await ext.runtime.sendMessage({
-        action: 'IMPORT_URL',
-        url: targetUrl,
-        title: targetTitle,
-        allowFallback: !isLink,
-        mode: submitParams.mode,
-        notebookId: submitParams.notebookId,
-        notebookTitle: submitParams.notebookTitle,
-        newNotebookTitle: submitParams.newNotebookTitle || (isLink ? targetUrl : targetTitle),
-      });
+    try {
+      if (runCmd.sourceType === 'selection') {
+        res = await ext.runtime.sendMessage({
+          action: 'IMPORT_CLIPPED_TEXT',
+          title: runCmd.title || document.title,
+          url: runCmd.pageUrl || location.href,
+          selectionText: runCmd.selectionText || '',
+          mode: submitParams.mode,
+          notebookId: submitParams.notebookId,
+          notebookTitle: submitParams.notebookTitle,
+          newNotebookTitle: submitParams.newNotebookTitle || runCmd.title,
+        });
+      } else if (runCmd.sourceType === 'page' && !runCmd.isYouTube && pageMode === 'article') {
+        const extracted = globalThis.__GNC_EXTRACT_PAGE__?.() || {
+          title: document.title,
+          url: location.href,
+          markdown: document.body?.innerText || '',
+        };
+        res = await ext.runtime.sendMessage({
+          action: 'IMPORT_CLIPPED_TEXT',
+          title: extracted.title || runCmd.title || document.title,
+          url: extracted.url || location.href,
+          bodyMarkdown: extracted.markdown || '',
+          mode: submitParams.mode,
+          notebookId: submitParams.notebookId,
+          notebookTitle: submitParams.notebookTitle,
+          newNotebookTitle: submitParams.newNotebookTitle || extracted.title,
+        });
+      } else {
+        const isLink = runCmd.sourceType === 'link';
+        const targetUrl = isLink ? runCmd.url : runCmd.pageUrl || location.href;
+        const targetTitle = isLink ? '' : runCmd.title || document.title || targetUrl;
+        res = await ext.runtime.sendMessage({
+          action: 'IMPORT_URL',
+          url: targetUrl,
+          title: targetTitle,
+          allowFallback: !isLink,
+          mode: submitParams.mode,
+          notebookId: submitParams.notebookId,
+          notebookTitle: submitParams.notebookTitle,
+          newNotebookTitle: submitParams.newNotebookTitle || (isLink ? targetUrl : targetTitle),
+        });
+      }
+    } catch (err) {
+      res = { ok: false, errorCode: 'RPC_ERROR', errorMessage: err?.message || '导入 Gemini Notebook 失败' };
     }
 
+    importRun.done = true;
+    if (activeImport === importRun) {
+      activeImport = null;
+    }
+
+    const panelStillOpen = !importRun.detached && panelCtrl === runPanel;
+
     if (!res?.ok) {
-      panelCtrl.setError(
-        res?.errorMessage || '导入 Gemini Notebook 失败',
-        res?.errorCode || 'RPC_ERROR',
-        () => handlePickerSubmit(panelCtrl.getSubmitParams())
-      );
+      if (panelStillOpen) {
+        runPanel.setError(
+          res?.errorMessage || '导入 Gemini Notebook 失败',
+          res?.errorCode || 'RPC_ERROR',
+          () => handlePickerSubmit(runPanel.getSubmitParams())
+        );
+      } else {
+        const code = res?.errorCode || '';
+        const isOfficial = importRun.apiMode === 'official';
+        const toast = {
+          phase: 'error',
+          message: res?.errorMessage || '导入 Gemini Notebook 失败',
+        };
+        if (!isOfficial && (code === 'AUTH_REQUIRED' || code === 'PAGE_DRIFT')) {
+          toast.actionLabel = '登录 ↗';
+          toast.actionUrl = res?.notebookHomeUrl || importRun.notebookHomeUrl;
+        } else if (
+          code === 'PERMISSION_REQUIRED' ||
+          code === 'CONFIG_REQUIRED' ||
+          code === 'PERMISSION_DENIED' ||
+          (isOfficial && code === 'AUTH_REQUIRED')
+        ) {
+          toast.actionLabel = '前往设置';
+          toast.actionCommand = 'OPEN_OPTIONS';
+        }
+        uiLib.showToast(toast);
+      }
       return;
     }
 
-    if (res.createdNotebook) {
-      panelCtrl.addCreatedNotebook(res.createdNotebook);
-    }
+    const suffix = importRun.targetLabel ? `「${importRun.targetLabel}」` : '';
     const msg = res.fallbackUsed
       ? '链接不可抓取，已改传正文'
       : res.apiMode === 'official' && res.sourceState === 'PROCESSING'
         ? '已提交，后台索引中'
         : '已导入';
-    panelCtrl.setSuccess(msg, res.notebookUrl || '');
+
+    if (panelStillOpen) {
+      if (res.createdNotebook) {
+        runPanel.addCreatedNotebook(res.createdNotebook);
+      }
+      runPanel.setSuccess(msg, res.notebookUrl || '');
+    } else {
+      uiLib.showToast({
+        phase: 'success',
+        message: suffix && msg === '已导入' ? `已导入${suffix}` : msg,
+        notebookUrl: res.notebookUrl || '',
+      });
+    }
   }
 
   async function openPicker(cmd) {

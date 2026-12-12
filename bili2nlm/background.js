@@ -42,7 +42,6 @@ import {
   syncContextMenus,
 } from './utils/context-menus.js';
 import {
-  getAccountEmailMap,
   getSettings,
   mergeSettingsPatch,
   normalizeAccountIndex,
@@ -50,9 +49,20 @@ import {
   saveLastOAuthError,
   saveSettings,
 } from './utils/storage.js';
+import {
+  buildNotebookCacheKey,
+  createBackgroundJobCoordinator,
+  createNotebookListCache,
+} from './utils/import-jobs.js';
 import { classifyUrl, formatClippedPageDocument, parseBatchUrls } from './utils/web-clipper.js';
 
 const ext = globalThis.browser ?? globalThis.chrome;
+const notebookListCache = createNotebookListCache();
+const jobCoordinator = createBackgroundJobCoordinator({
+  getSettings,
+  dispatchToast: (tabId, toast) => dispatchToTabClipper(ext, tabId, toast),
+  serializeError,
+});
 
 async function checkHostPermissions(origins) {
   if (!ext?.permissions?.contains) {
@@ -109,6 +119,7 @@ async function resolveTargetNotebook(message, settings, accountIndex, fallbackNe
       String(message.sourceTitle || '').trim() ||
       fallbackNewTitle;
     const createdNotebook = await createNotebookByMode(newTitle, settings, { accountIndex });
+    notebookListCache.prependNotebook(buildNotebookCacheKey(settings, accountIndex), createdNotebook);
     return {
       notebookId: createdNotebook.id,
       notebookTitle: createdNotebook.title,
@@ -132,6 +143,61 @@ async function recordLastNotebook(notebookId, notebookTitle) {
     lastNotebookTitle: resolvedTitle,
   });
   await syncContextMenus(ext, resolvedTitle);
+}
+
+async function prepareContext(message, originsSelector = getNotebookOriginsForSettings, hintPrefix = '') {
+  const settings = await getSettings();
+  const permErr = await ensureHostPermissionsOrError(originsSelector(settings), hintPrefix);
+  const accountIndex =
+    typeof message?.accountIndex === 'number'
+      ? normalizeAccountIndex(message.accountIndex)
+      : settings.googleAccountIndex;
+  return { settings, accountIndex, permErr };
+}
+
+async function extractBilibiliDoc(message, settings) {
+  const includeTimestamps =
+    typeof message.includeTimestamps === 'boolean'
+      ? message.includeTimestamps
+      : settings.includeTimestamps;
+  const includeAiSummary =
+    typeof message.includeAiSummary === 'boolean'
+      ? message.includeAiSummary
+      : settings.includeAiSummary;
+  const targetFormat = isOfficialApiMode(settings) ? 'markdown' : 'plain';
+  const extracted = await extractVideoSubtitle(message.url, { includeAiSummary });
+  const sourceTitle = buildSourceTitle(extracted.video);
+  const aiSummary = includeAiSummary ? extracted.aiSummary : null;
+  const fallbackContent = formatMetadataFallbackDocument(extracted.video, { aiSummary, targetFormat });
+  const content = extracted.hasSubtitle
+    ? formatSubtitleDocument(extracted.video, extracted.track, extracted.body, {
+        includeTimestamps,
+        aiSummary,
+        targetFormat,
+      })
+    : '';
+  return {
+    extracted,
+    sourceTitle,
+    aiSummaryAvailable: Boolean(aiSummary?.available),
+    fallbackContent,
+    content,
+    includeTimestamps,
+    includeAiSummary,
+  };
+}
+
+function formatUploadResult(settings, uploadResult, createdNotebook, extra = {}) {
+  return {
+    ok: true,
+    apiMode: settings.apiMode,
+    notebookId: uploadResult.notebookId,
+    notebookUrl: uploadResult.url,
+    sourceTitle: uploadResult.sourceTitle,
+    sourceState: uploadResult.sourceState || 'ACTIVE',
+    createdNotebook,
+    ...extra,
+  };
 }
 
 async function handleMessage(message, sender = null) {
@@ -164,6 +230,7 @@ async function handleMessage(message, sender = null) {
       );
       if (accountSwitched) {
         clearTokenCache();
+        notebookListCache.clear();
       }
 
       const saved = await saveSettings(next);
@@ -205,6 +272,7 @@ async function handleMessage(message, sender = null) {
       try {
         await startOAuthLogin({ clientId: settings.oauthClientId, interactive: true });
         await saveLastOAuthError('');
+        notebookListCache.clear();
       } catch (err) {
         await saveLastOAuthError(err?.message || 'Google OAuth 授权失败，请重试。');
         throw err;
@@ -227,6 +295,7 @@ async function handleMessage(message, sender = null) {
         accessToken: message?.accessToken,
         projectId: settings.gcpProjectId,
       });
+      notebookListCache.clear();
       return {
         ok: true,
         settings,
@@ -236,6 +305,7 @@ async function handleMessage(message, sender = null) {
 
     case 'SIGN_OUT_OFFICIAL': {
       await clearOfficialAuth();
+      notebookListCache.clear();
       const settings = await getSettings();
       const authStatus = await getAuthStatusSummary(settings);
       return {
@@ -259,6 +329,11 @@ async function handleMessage(message, sender = null) {
       return { ok: true };
     }
 
+    case 'GET_IMPORT_JOB': {
+      const tabId = typeof message.tabId === 'number' ? message.tabId : null;
+      return { ok: true, job: jobCoordinator.getTabJob(tabId) };
+    }
+
     case 'EXTRACT_TAB_ARTICLE': {
       try {
         const article = await extractPageFromTab(ext, message.tabId);
@@ -273,88 +348,80 @@ async function handleMessage(message, sender = null) {
     }
 
     case 'IMPORT_BATCH_URLS': {
-      const settings = await getSettings();
-      const permErr = await ensureHostPermissionsOrError(getNotebookOriginsForSettings(settings));
-      if (permErr) return permErr;
-      const accountIndex =
-        typeof message.accountIndex === 'number'
-          ? normalizeAccountIndex(message.accountIndex)
-          : settings.googleAccountIndex;
+      return jobCoordinator.runTracked(message, sender, async () => {
+        const { settings, accountIndex, permErr } = await prepareContext(message);
+        if (permErr) return permErr;
 
-      const parsed = parseBatchUrls(message.urls || '');
-      if (parsed.valid.length === 0) {
-        return {
-          ok: false,
-          errorCode: 'VALIDATION',
-          errorMessage: '未识别到有效的 http/https 链接，请每行输入一个完整链接。',
-        };
-      }
-
-      const target = await resolveTargetNotebook(
-        { ...message, sourceTitle: `批量网页导入 (${parsed.valid.length})` },
-        settings,
-        accountIndex,
-        `批量网页导入 (${parsed.valid.length})`
-      );
-
-      let succeeded = 0;
-      const failed = [];
-      let lastUrl = '';
-
-      for (const item of parsed.valid) {
-        try {
-          const res = await addUrlSourceByMode(target.notebookId, item.normalizedUrl, settings, {
-            accountIndex,
-            waitForActive: false,
-          });
-          succeeded += 1;
-          lastUrl = res.url || lastUrl;
-        } catch (err) {
-          failed.push({
-            url: item.url,
-            errorMessage: err?.message || '导入失败',
-          });
+        const parsed = parseBatchUrls(message.urls || '');
+        if (parsed.valid.length === 0) {
+          return {
+            ok: false,
+            errorCode: 'VALIDATION',
+            errorMessage: '未识别到有效的 http/https 链接，请每行输入一个完整链接。',
+          };
         }
-      }
 
-      if (succeeded > 0) {
-        await recordLastNotebook(target.notebookId, target.notebookTitle);
-      }
+        const target = await resolveTargetNotebook(
+          { ...message, sourceTitle: `批量网页导入 (${parsed.valid.length})` },
+          settings,
+          accountIndex,
+          `批量网页导入 (${parsed.valid.length})`
+        );
 
-      return {
-        ok: succeeded > 0,
-        apiMode: settings.apiMode,
-        total: parsed.valid.length,
-        succeeded,
-        invalidCount: parsed.invalid.length,
-        failed,
-        notebookId: target.notebookId,
-        notebookUrl: lastUrl || getNotebookHomeUrlForSettings(settings, accountIndex),
-        createdNotebook: target.createdNotebook,
-        errorMessage: succeeded === 0 ? failed[0]?.errorMessage || '批量导入失败' : '',
-      };
+        let succeeded = 0;
+        const failed = [];
+        let lastUrl = '';
+
+        for (const item of parsed.valid) {
+          try {
+            const res = await addUrlSourceByMode(target.notebookId, item.normalizedUrl, settings, {
+              accountIndex,
+              waitForActive: false,
+            });
+            succeeded += 1;
+            lastUrl = res.url || lastUrl;
+          } catch (err) {
+            failed.push({
+              url: item.url,
+              errorMessage: err?.message || '导入失败',
+            });
+          }
+        }
+
+        if (succeeded > 0) {
+          await recordLastNotebook(target.notebookId, target.notebookTitle);
+        }
+
+        return {
+          ok: succeeded > 0,
+          apiMode: settings.apiMode,
+          total: parsed.valid.length,
+          succeeded,
+          invalidCount: parsed.invalid.length,
+          failed,
+          notebookId: target.notebookId,
+          notebookUrl: lastUrl || getNotebookHomeUrlForSettings(settings, accountIndex),
+          createdNotebook: target.createdNotebook,
+          errorMessage: succeeded === 0 ? failed[0]?.errorMessage || '批量导入失败' : '',
+        };
+      });
     }
 
     case 'GET_VIDEO_INFO': {
-      const settings = await getSettings();
-      const permErr = await ensureHostPermissionsOrError(getRequiredOriginsForSettings(settings));
+      const { permErr } = await prepareContext(message, getRequiredOriginsForSettings);
       if (permErr) return permErr;
       const video = await fetchVideoMetadata(message.url);
-      return {
-        ok: true,
-        video,
-        defaultSourceTitle: buildSourceTitle(video),
-      };
+      return { ok: true, video, defaultSourceTitle: buildSourceTitle(video) };
     }
 
     case 'LIST_NOTEBOOKS': {
-      const settings = await getSettings();
-      const permErr = await ensureHostPermissionsOrError(getNotebookOriginsForSettings(settings));
+      const { settings, accountIndex, permErr } = await prepareContext(message);
       if (permErr) return permErr;
-      const accountIndex =
-        typeof message.accountIndex === 'number'
-          ? normalizeAccountIndex(message.accountIndex)
-          : settings.googleAccountIndex;
+      const cacheKey = buildNotebookCacheKey(settings, accountIndex);
+      if (!message.forceRefresh) {
+        const cached = notebookListCache.get(cacheKey);
+        if (cached) return cached;
+      }
 
       let result;
       try {
@@ -375,87 +442,46 @@ async function handleMessage(message, sender = null) {
           accountIndex > 0 && emailMap['0'] && emailMap['0'] === result.accountEmail
         );
       }
-      return {
+      const payload = {
         ok: true,
         ...result,
         accountFallbackToDefault,
         notebookHomeUrl: getNotebookHomeUrlForSettings(settings, accountIndex),
       };
+      notebookListCache.set(cacheKey, payload);
+      return payload;
     }
 
     case 'EXTRACT_SUBTITLE': {
-      const settings = await getSettings();
-      const permErr = await ensureHostPermissionsOrError(getRequiredOriginsForSettings(settings));
+      const { settings, permErr } = await prepareContext(message, getRequiredOriginsForSettings);
       if (permErr) return permErr;
-      const includeTimestamps =
-        typeof message.includeTimestamps === 'boolean'
-          ? message.includeTimestamps
-          : settings.includeTimestamps;
-      const includeAiSummary =
-        typeof message.includeAiSummary === 'boolean'
-          ? message.includeAiSummary
-          : settings.includeAiSummary;
-      const targetFormat = isOfficialApiMode(settings) ? 'markdown' : 'plain';
-
-      const extracted = await extractVideoSubtitle(message.url, { includeAiSummary });
-      const sourceTitle = buildSourceTitle(extracted.video);
-      const aiSummary = includeAiSummary ? extracted.aiSummary : null;
-      const aiSummaryAvailable = Boolean(aiSummary?.available);
-      const fallbackContent = formatMetadataFallbackDocument(extracted.video, {
-        aiSummary,
-        targetFormat,
-      });
-
-      if (!extracted.hasSubtitle) {
-        return {
-          ok: true,
-          hasSubtitle: false,
-          subtitleSource: extracted.subtitleSource,
-          aiSummaryAvailable,
-          needLogin: extracted.needLogin,
-          isLogin: extracted.isLogin,
-          video: extracted.video,
-          sourceTitle,
-          fallbackContent,
-        };
-      }
-
-      const content = formatSubtitleDocument(
-        extracted.video,
-        extracted.track,
-        extracted.body,
-        { includeTimestamps, aiSummary, targetFormat }
-      );
-
-      return {
+      const doc = await extractBilibiliDoc(message, settings);
+      const base = {
         ok: true,
-        hasSubtitle: true,
-        subtitleSource: extracted.subtitleSource,
-        aiSummaryAvailable,
-        needLogin: extracted.needLogin,
-        isLogin: extracted.isLogin,
-        video: extracted.video,
-        sourceTitle,
-        content,
-        fallbackContent,
-        subtitleLang: extracted.track?.lan_doc || extracted.track?.lan || '默认字幕',
-        lineCount: extracted.body.length,
-        includeTimestamps,
-        includeAiSummary,
+        hasSubtitle: doc.extracted.hasSubtitle,
+        subtitleSource: doc.extracted.subtitleSource,
+        aiSummaryAvailable: doc.aiSummaryAvailable,
+        needLogin: doc.extracted.needLogin,
+        isLogin: doc.extracted.isLogin,
+        video: doc.extracted.video,
+        sourceTitle: doc.sourceTitle,
+        fallbackContent: doc.fallbackContent,
+      };
+      if (!doc.extracted.hasSubtitle) return base;
+      return {
+        ...base,
+        content: doc.content,
+        subtitleLang: doc.extracted.track?.lan_doc || doc.extracted.track?.lan || '默认字幕',
+        lineCount: doc.extracted.body.length,
+        includeTimestamps: doc.includeTimestamps,
+        includeAiSummary: doc.includeAiSummary,
       };
     }
 
     case 'UPLOAD_TO_NOTEBOOKLM': {
-      const settings = await getSettings();
-      const permErr = await ensureHostPermissionsOrError(getNotebookOriginsForSettings(settings));
+      const { settings, accountIndex, permErr } = await prepareContext(message);
       if (permErr) return permErr;
-      const accountIndex =
-        typeof message.accountIndex === 'number'
-          ? normalizeAccountIndex(message.accountIndex)
-          : settings.googleAccountIndex;
-
       const target = await resolveTargetNotebook(message, settings, accountIndex, 'B站视频笔记');
-
       const uploadResult = await addTextSourceByMode(
         target.notebookId,
         message.sourceTitle,
@@ -464,189 +490,185 @@ async function handleMessage(message, sender = null) {
         { accountIndex }
       );
       await recordLastNotebook(uploadResult.notebookId, target.notebookTitle);
-
-      return {
-        ok: true,
-        apiMode: settings.apiMode,
-        notebookId: uploadResult.notebookId,
-        notebookUrl: uploadResult.url,
-        sourceTitle: uploadResult.sourceTitle,
-        sourceState: uploadResult.sourceState || 'ACTIVE',
-        createdNotebook: target.createdNotebook,
-      };
+      return formatUploadResult(settings, uploadResult, target.createdNotebook);
     }
 
-    case 'IMPORT_URL': {
-      const settings = await getSettings();
-      const permErr = await ensureHostPermissionsOrError(getNotebookOriginsForSettings(settings));
-      if (permErr) return permErr;
-      const accountIndex =
-        typeof message.accountIndex === 'number'
-          ? normalizeAccountIndex(message.accountIndex)
-          : settings.googleAccountIndex;
-
-      const classified = classifyUrl(message.url);
-      const isYouTube = classified.kind === 'youtube';
-      const fallbackTabId =
-        typeof message.tabId === 'number'
-          ? message.tabId
-          : typeof sender?.tab?.id === 'number'
-            ? sender.tab.id
-            : null;
-      const canAutoFallback = Boolean(
-        settings.autoFallbackUrlToMarkdown &&
-          typeof fallbackTabId === 'number' &&
-          !isYouTube &&
-          message.allowFallback !== false
-      );
-
-      const fallbackTitle = String(message.title || message.url || '网页剪藏').trim();
-      const target = await resolveTargetNotebook(
-        { ...message, sourceTitle: fallbackTitle },
-        settings,
-        accountIndex,
-        fallbackTitle
-      );
-
-      try {
-        const uploadResult = await addUrlSourceByMode(
-          target.notebookId,
-          message.url,
-          settings,
-          {
-            displayName: String(message.title || '').trim(),
-            accountIndex,
-            waitForActive: canAutoFallback ? true : undefined,
-          }
+    case 'IMPORT_BILIBILI_VIDEO': {
+      return jobCoordinator.runTracked(message, sender, async () => {
+        const { settings, accountIndex, permErr } = await prepareContext(
+          message,
+          getRequiredOriginsForSettings
         );
-        await recordLastNotebook(uploadResult.notebookId, target.notebookTitle);
-
-        return {
-          ok: true,
-          apiMode: settings.apiMode,
-          notebookId: uploadResult.notebookId,
-          notebookUrl: uploadResult.url,
-          sourceTitle: uploadResult.sourceTitle,
-          sourceUrl: uploadResult.sourceUrl,
-          isYouTube: uploadResult.isYouTube,
-          sourceState: uploadResult.sourceState || 'ACTIVE',
-          createdNotebook: target.createdNotebook,
-          fallbackUsed: false,
-        };
-      } catch (err) {
-        const eligibleCode =
-          err?.code === 'SOURCE_FAILED' || err?.code === 'RPC_ERROR' || err?.code === 'API_ERROR';
-        if (!canAutoFallback || !eligibleCode) {
-          throw err;
+        if (permErr) return permErr;
+        const doc = await extractBilibiliDoc(message, settings);
+        if (!doc.extracted.hasSubtitle) {
+          return {
+            ok: true,
+            needsFallback: true,
+            sourceTitle: doc.sourceTitle,
+            fallbackContent: doc.fallbackContent,
+          };
         }
-        const failedSourceId = err?.details?.sourceId;
-        if (failedSourceId) {
-          await deleteSourceByMode(target.notebookId, failedSourceId, settings, { accountIndex }).catch(
-            () => {}
-          );
-        }
-        if (message.notifyTabToast) {
-          await dispatchToTabClipper(ext, fallbackTabId, {
-            type: 'TOAST',
-            phase: 'info',
-            message: '原链接不受支持，正在自动改用 Markdown 正文导入...',
-          });
-        }
-        const article = await extractPageFromTab(ext, fallbackTabId);
-        const targetFormat = isOfficialApiMode(settings) ? 'markdown' : 'plain';
-        const mdTitle = String(article.title || fallbackTitle).trim() || '网页剪藏';
-        const mdContent = formatClippedPageDocument({
-          title: mdTitle,
-          url: article.url || message.url || '',
-          bodyMarkdown: article.markdown || '',
-          targetFormat,
-        });
-        const mdUpload = await addTextSourceByMode(
+        const target = await resolveTargetNotebook(
+          { ...message, sourceTitle: doc.sourceTitle },
+          settings,
+          accountIndex,
+          doc.sourceTitle
+        );
+        const uploadResult = await addTextSourceByMode(
           target.notebookId,
-          mdTitle,
-          mdContent,
+          doc.sourceTitle,
+          doc.content,
           settings,
           { accountIndex }
         );
-        await recordLastNotebook(mdUpload.notebookId, target.notebookTitle);
-        return {
-          ok: true,
-          apiMode: settings.apiMode,
-          notebookId: mdUpload.notebookId,
-          notebookUrl: mdUpload.url,
-          sourceTitle: mdUpload.sourceTitle,
-          sourceUrl: article.url || message.url,
-          isYouTube: false,
-          sourceState: mdUpload.sourceState || 'ACTIVE',
-          createdNotebook: target.createdNotebook,
-          fallbackUsed: true,
-          fallbackReason: err?.message || '原链接不受支持',
-        };
-      }
+        await recordLastNotebook(uploadResult.notebookId, target.notebookTitle);
+        return formatUploadResult(settings, uploadResult, target.createdNotebook);
+      });
+    }
+
+    case 'IMPORT_URL': {
+      return jobCoordinator.runTracked(message, sender, async () => {
+        const { settings, accountIndex, permErr } = await prepareContext(message);
+        if (permErr) return permErr;
+
+        const classified = classifyUrl(message.url);
+        const isYouTube = classified.kind === 'youtube';
+        const fallbackTabId =
+          typeof message.tabId === 'number'
+            ? message.tabId
+            : typeof sender?.tab?.id === 'number'
+              ? sender.tab.id
+              : null;
+        const canAutoFallback = Boolean(
+          settings.autoFallbackUrlToMarkdown &&
+            typeof fallbackTabId === 'number' &&
+            !isYouTube &&
+            message.allowFallback !== false
+        );
+
+        const fallbackTitle = String(message.title || message.url || '网页剪藏').trim();
+        const target = await resolveTargetNotebook(
+          { ...message, sourceTitle: fallbackTitle },
+          settings,
+          accountIndex,
+          fallbackTitle
+        );
+
+        try {
+          const uploadResult = await addUrlSourceByMode(
+            target.notebookId,
+            message.url,
+            settings,
+            {
+              displayName: String(message.title || '').trim(),
+              accountIndex,
+              waitForActive: canAutoFallback ? true : undefined,
+            }
+          );
+          await recordLastNotebook(uploadResult.notebookId, target.notebookTitle);
+          return formatUploadResult(settings, uploadResult, target.createdNotebook, {
+            sourceUrl: uploadResult.sourceUrl,
+            isYouTube: uploadResult.isYouTube,
+            fallbackUsed: false,
+          });
+        } catch (err) {
+          const eligibleCode =
+            err?.code === 'SOURCE_FAILED' || err?.code === 'RPC_ERROR' || err?.code === 'API_ERROR';
+          if (!canAutoFallback || !eligibleCode) {
+            throw err;
+          }
+          const failedSourceId = err?.details?.sourceId;
+          if (failedSourceId) {
+            await deleteSourceByMode(target.notebookId, failedSourceId, settings, { accountIndex }).catch(
+              () => {}
+            );
+          }
+          if (message.notifyTabToast) {
+            await dispatchToTabClipper(ext, fallbackTabId, {
+              type: 'TOAST',
+              phase: 'info',
+              message: '原链接不受支持，正在自动改用 Markdown 正文导入...',
+            });
+          }
+          const article = await extractPageFromTab(ext, fallbackTabId);
+          const targetFormat = isOfficialApiMode(settings) ? 'markdown' : 'plain';
+          const mdTitle = String(article.title || fallbackTitle).trim() || '网页剪藏';
+          const mdContent = formatClippedPageDocument({
+            title: mdTitle,
+            url: article.url || message.url || '',
+            bodyMarkdown: article.markdown || '',
+            targetFormat,
+          });
+          const mdUpload = await addTextSourceByMode(
+            target.notebookId,
+            mdTitle,
+            mdContent,
+            settings,
+            { accountIndex }
+          );
+          await recordLastNotebook(mdUpload.notebookId, target.notebookTitle);
+          return formatUploadResult(settings, mdUpload, target.createdNotebook, {
+            sourceUrl: article.url || message.url,
+            isYouTube: false,
+            fallbackUsed: true,
+            fallbackReason: err?.message || '原链接不受支持',
+          });
+        }
+      });
     }
 
     case 'IMPORT_CLIPPED_TEXT': {
-      const settings = await getSettings();
-      const permErr = await ensureHostPermissionsOrError(getNotebookOriginsForSettings(settings));
-      if (permErr) return permErr;
-      const accountIndex =
-        typeof message.accountIndex === 'number'
-          ? normalizeAccountIndex(message.accountIndex)
-          : settings.googleAccountIndex;
+      return jobCoordinator.runTracked(message, sender, async () => {
+        const { settings, accountIndex, permErr } = await prepareContext(message);
+        if (permErr) return permErr;
 
-      const targetFormat = isOfficialApiMode(settings) ? 'markdown' : 'plain';
-      const sourceTitle =
-        String(message.sourceTitle || message.title || '').trim() || '网页剪藏';
-      const content =
-        typeof message.content === 'string' && message.content.trim()
-          ? message.content.trim()
-          : formatClippedPageDocument({
-              title: sourceTitle,
-              url: message.url || '',
-              bodyMarkdown: message.bodyMarkdown || '',
-              selectionText: message.selectionText || '',
-              targetFormat,
-            });
+        let extractedArticle = null;
+        if (message.extractFromTab && typeof message.tabId === 'number') {
+          extractedArticle = await extractPageFromTab(ext, message.tabId);
+        }
 
-      const target = await resolveTargetNotebook(
-        { ...message, sourceTitle },
-        settings,
-        accountIndex,
-        sourceTitle
-      );
+        const targetFormat = isOfficialApiMode(settings) ? 'markdown' : 'plain';
+        const sourceTitle =
+          String(extractedArticle?.title || message.sourceTitle || message.title || '').trim() ||
+          '网页剪藏';
+        const content =
+          typeof message.content === 'string' && message.content.trim()
+            ? message.content.trim()
+            : formatClippedPageDocument({
+                title: sourceTitle,
+                url: extractedArticle?.url || message.url || '',
+                bodyMarkdown: extractedArticle?.markdown || message.bodyMarkdown || '',
+                selectionText: message.selectionText || '',
+                targetFormat,
+              });
 
-      const uploadResult = await addTextSourceByMode(
-        target.notebookId,
-        sourceTitle,
-        content,
-        settings,
-        { accountIndex }
-      );
-      await recordLastNotebook(uploadResult.notebookId, target.notebookTitle);
+        const target = await resolveTargetNotebook(
+          { ...message, sourceTitle },
+          settings,
+          accountIndex,
+          sourceTitle
+        );
 
-      return {
-        ok: true,
-        apiMode: settings.apiMode,
-        notebookId: uploadResult.notebookId,
-        notebookUrl: uploadResult.url,
-        sourceTitle: uploadResult.sourceTitle,
-        sourceState: uploadResult.sourceState || 'ACTIVE',
-        createdNotebook: target.createdNotebook,
-      };
+        const uploadResult = await addTextSourceByMode(
+          target.notebookId,
+          sourceTitle,
+          content,
+          settings,
+          { accountIndex }
+        );
+        await recordLastNotebook(uploadResult.notebookId, target.notebookTitle);
+        return formatUploadResult(settings, uploadResult, target.createdNotebook);
+      });
     }
 
     case 'UPLOAD_AUDIO_FALLBACK': {
-      const settings = await getSettings();
-      const permErr = await ensureHostPermissionsOrError(
-        getRequiredOriginsForSettings(settings, { includeAudioCdn: true }),
+      const { settings, accountIndex, permErr } = await prepareContext(
+        message,
+        (s) => getRequiredOriginsForSettings(s, { includeAudioCdn: true }),
         '上传 B 站纯音频需要授予视频音频 CDN 域名访问权限'
       );
       if (permErr) return permErr;
-
-      const accountIndex =
-        typeof message.accountIndex === 'number'
-          ? normalizeAccountIndex(message.accountIndex)
-          : settings.googleAccountIndex;
 
       const video = message.video?.bvid
         ? message.video
@@ -657,21 +679,15 @@ async function handleMessage(message, sender = null) {
       const audioStream = await fetchLowestAudioStream(video);
       const audioData = await downloadAudioBuffer(audioStream);
 
-      let targetNotebookId = message.notebookId;
-      let targetNotebookTitle = String(message.notebookTitle || '').trim();
-      let createdNotebook = null;
-      if (message.mode === 'new') {
-        const newTitle =
-          String(message.newNotebookTitle || '').trim() ||
-          video.title ||
-          sourceTitle;
-        createdNotebook = await createNotebookByMode(newTitle, settings, { accountIndex });
-        targetNotebookId = createdNotebook.id;
-        targetNotebookTitle = createdNotebook.title;
-      }
+      const target = await resolveTargetNotebook(
+        { ...message, sourceTitle: video.title || sourceTitle },
+        settings,
+        accountIndex,
+        sourceTitle
+      );
 
       const uploadResult = await uploadAudioSourceByMode(
-        targetNotebookId,
+        target.notebookId,
         sourceTitle,
         audioData.buffer,
         settings,
@@ -680,18 +696,11 @@ async function handleMessage(message, sender = null) {
           accountIndex,
         }
       );
-      await recordLastNotebook(uploadResult.notebookId, targetNotebookTitle);
-
-      return {
-        ok: true,
-        apiMode: settings.apiMode,
-        notebookId: uploadResult.notebookId,
-        notebookUrl: uploadResult.url,
-        sourceTitle: uploadResult.sourceTitle,
+      await recordLastNotebook(uploadResult.notebookId, target.notebookTitle);
+      return formatUploadResult(settings, uploadResult, target.createdNotebook, {
         sourceState: uploadResult.sourceState || 'PROCESSING',
         byteLength: audioData.byteLength,
-        createdNotebook,
-      };
+      });
     }
 
     default:
@@ -703,6 +712,10 @@ async function handleMessage(message, sender = null) {
   }
 }
 
+ext.runtime.onConnect?.addListener((port) => {
+  jobCoordinator.handlePopupPort(port);
+});
+
 ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
   handleMessage(message, sender)
     .then((res) => sendResponse(res))
@@ -713,17 +726,11 @@ ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 
-async function initMenusFromStorage() {
-  const settings = await getSettings();
-  await syncContextMenus(ext, settings.lastNotebookTitle);
-}
+const initMenusFromStorage = () =>
+  getSettings().then((s) => syncContextMenus(ext, s.lastNotebookTitle)).catch(() => {});
 
-ext.runtime.onInstalled?.addListener(() => {
-  initMenusFromStorage().catch(() => {});
-});
-ext.runtime.onStartup?.addListener(() => {
-  initMenusFromStorage().catch(() => {});
-});
+ext.runtime.onInstalled?.addListener(initMenusFromStorage);
+ext.runtime.onStartup?.addListener(initMenusFromStorage);
 
 ext.contextMenus?.onClicked?.addListener((info, tab) => {
   handleContextMenuClick(ext, info, tab, {

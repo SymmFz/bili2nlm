@@ -226,7 +226,7 @@ export function initClipTab({
 
     if (res.accountFallbackToDefault && state.accountEmail) {
       showStatus('warn', `当前浏览器仅登录 1 个 Google 账号，已自动回退至 ${state.accountEmail}`);
-    } else {
+    } else if (!state.busy && !statusBoxEl.dataset.jobStatus) {
       hideStatus();
     }
 
@@ -271,6 +271,59 @@ export function initClipTab({
     updateSubmitDisabled();
   }
 
+  function showJobStatus(phase, message, actions = [], isJob = false) {
+    statusBoxEl.dataset.jobStatus = isJob ? '1' : '';
+    showStatus(phase, message, actions);
+  }
+
+  function applyBackgroundJob(job) {
+    if (!job) return;
+    if (job.status === 'running') {
+      state.busy = true;
+      renderWebMode();
+      updateSubmitDisabled();
+      const label = job.targetLabel ? `到「${job.targetLabel}」` : '';
+      showJobStatus('info', `正在导入${label}...`, [], true);
+      return;
+    }
+    state.busy = false;
+    renderWebMode();
+    updateSubmitDisabled();
+    const res = job.result;
+    if (!res) return;
+    if (res.needsFallback) {
+      showJobStatus('warn', '该 B 站视频暂无文字字幕，可到视频页上传音频或重新导入简介。', [], true);
+      return;
+    }
+    if (!res.ok) {
+      showJobStatus('error', res.errorMessage || '导入失败', buildErrorActions(res, handleCurrentPageImport), true);
+      return;
+    }
+    recordCreatedNotebook(res.createdNotebook);
+    const msg = res.fallbackUsed
+      ? '链接不可抓取，已改传正文'
+      : typeof res.succeeded === 'number' && typeof res.total === 'number'
+        ? `已导入 ${res.succeeded}/${res.total} 条${res.failed?.length ? `，失败 ${res.failed.length} 条` : ''}`
+        : res.apiMode === 'official' && res.sourceState === 'PROCESSING'
+          ? '已提交，后台索引中'
+          : '已导入';
+    showJobStatus('success', msg, res.notebookUrl ? [createLinkAction(res.notebookUrl)] : [], true);
+  }
+
+  let popupPort = null;
+  try {
+    popupPort = ext.runtime.connect?.({ name: 'gnc-popup' }) || null;
+    popupPort?.onMessage?.addListener((msg) => {
+      if (msg?.type === 'IMPORT_JOB_UPDATE' && msg.job) {
+        if (msg.job.tabId === state.tabId || msg.job.tabId === null) {
+          applyBackgroundJob(msg.job);
+        }
+      }
+    });
+  } catch {
+    popupPort = null;
+  }
+
   async function detectActiveTab() {
     try {
       const tabs = await ext.tabs.query({ active: true, currentWindow: true });
@@ -282,6 +335,22 @@ export function initClipTab({
       state.tabId = null;
       state.pageUrl = '';
       state.pageTitle = '无法读取当前标签页';
+    }
+
+    if (typeof state.tabId === 'number') {
+      try {
+        popupPort?.postMessage({ type: 'REGISTER_POPUP', tabId: state.tabId });
+      } catch {
+        // 忽略端口断开
+      }
+      ext.runtime
+        .sendMessage({ action: 'GET_IMPORT_JOB', tabId: state.tabId })
+        .then((res) => {
+          if (res?.ok && res.job) {
+            applyBackgroundJob(res.job);
+          }
+        })
+        .catch(() => {});
     }
 
     const classified = classifyUrl(state.pageUrl);
@@ -311,7 +380,7 @@ export function initClipTab({
     state.busy = true;
     renderWebMode();
     updateSubmitDisabled();
-    showStatus('info', '正在处理并导入...');
+    showJobStatus('info', '正在处理并导入...', [], true);
 
     const target = getTargetParams(state.pageTitle);
     let res;
@@ -319,63 +388,60 @@ export function initClipTab({
     try {
       if (state.pageKind === 'bilibili') {
         const settings = getCachedSettings();
-        const extRes = await ext.runtime.sendMessage({
-          action: 'EXTRACT_SUBTITLE',
+        res = await ext.runtime.sendMessage({
+          action: 'IMPORT_BILIBILI_VIDEO',
+          ...target,
+          tabId: state.tabId,
+          trackJob: true,
           url: state.pageUrl,
           includeTimestamps: settings.includeTimestamps,
           includeAiSummary: settings.includeAiSummary,
         });
-        if (!extRes?.ok) {
-          throw new Error(extRes?.errorMessage || '提取 B 站字幕失败');
-        }
-        if (!extRes.hasSubtitle) {
+        if (res?.needsFallback) {
           state.busy = false;
           renderWebMode();
           updateSubmitDisabled();
-          showStatus('warn', '该 B 站视频暂无文字字幕，可导入视频简介/AI总结或到视频页上传音频。', [
-            createBtnAction('仅导入简介与 AI 总结', async () => {
-              state.busy = true;
-              updateSubmitDisabled();
-              const fb = await ext.runtime.sendMessage({
-                action: 'UPLOAD_TO_NOTEBOOKLM',
-                ...target,
-                sourceTitle: extRes.sourceTitle,
-                content: extRes.fallbackContent,
-              });
-              state.busy = false;
-              updateSubmitDisabled();
-              if (!fb?.ok) {
-                showStatus('error', fb?.errorMessage || '导入失败', buildErrorActions(fb));
-                return;
-              }
-              recordCreatedNotebook(fb.createdNotebook);
-              showStatus('success', '已导入', [
-                fb.notebookUrl ? createLinkAction(fb.notebookUrl) : null,
-              ].filter(Boolean));
-            }),
-          ]);
+          showJobStatus(
+            'warn',
+            '该 B 站视频暂无文字字幕，可导入视频简介/AI总结或到视频页上传音频。',
+            [
+              createBtnAction('仅导入简介与 AI 总结', async () => {
+                state.busy = true;
+                updateSubmitDisabled();
+                const fb = await ext.runtime.sendMessage({
+                  action: 'UPLOAD_TO_NOTEBOOKLM',
+                  ...target,
+                  sourceTitle: res.sourceTitle,
+                  content: res.fallbackContent,
+                });
+                state.busy = false;
+                updateSubmitDisabled();
+                if (!fb?.ok) {
+                  showJobStatus('error', fb?.errorMessage || '导入失败', buildErrorActions(fb), true);
+                  return;
+                }
+                recordCreatedNotebook(fb.createdNotebook);
+                showJobStatus(
+                  'success',
+                  '已导入',
+                  fb.notebookUrl ? [createLinkAction(fb.notebookUrl)] : [],
+                  true
+                );
+              }),
+            ],
+            true
+          );
           return;
         }
-        res = await ext.runtime.sendMessage({
-          action: 'UPLOAD_TO_NOTEBOOKLM',
-          ...target,
-          sourceTitle: extRes.sourceTitle,
-          content: extRes.content,
-        });
       } else if (state.pageKind === 'web' && state.webClipMode === 'article') {
-        const artRes = await ext.runtime.sendMessage({
-          action: 'EXTRACT_TAB_ARTICLE',
-          tabId: state.tabId,
-        });
-        if (!artRes?.ok) {
-          throw new Error(artRes?.errorMessage || '提取网页正文失败');
-        }
         res = await ext.runtime.sendMessage({
           action: 'IMPORT_CLIPPED_TEXT',
           ...target,
-          title: artRes.article.title || state.pageTitle,
-          url: artRes.article.url || state.pageUrl,
-          bodyMarkdown: artRes.article.markdown || '',
+          tabId: state.tabId,
+          trackJob: true,
+          extractFromTab: true,
+          title: state.pageTitle,
+          url: state.pageUrl,
         });
       } else {
         const classified = classifyUrl(state.pageUrl);
@@ -383,13 +449,14 @@ export function initClipTab({
           action: 'IMPORT_URL',
           ...target,
           tabId: state.tabId,
+          trackJob: true,
           url: classified.normalizedUrl || state.pageUrl,
           title: state.pageTitle,
         });
       }
 
       if (!res?.ok) {
-        showStatus('error', res?.errorMessage || '导入失败', buildErrorActions(res, handleCurrentPageImport));
+        showJobStatus('error', res?.errorMessage || '导入失败', buildErrorActions(res, handleCurrentPageImport), true);
       } else {
         recordCreatedNotebook(res.createdNotebook);
         const msg = res.fallbackUsed
@@ -397,14 +464,10 @@ export function initClipTab({
           : res.apiMode === 'official' && res.sourceState === 'PROCESSING'
             ? '已提交，后台索引中'
             : '已导入';
-        showStatus(
-          'success',
-          msg,
-          res.notebookUrl ? [createLinkAction(res.notebookUrl)] : []
-        );
+        showJobStatus('success', msg, res.notebookUrl ? [createLinkAction(res.notebookUrl)] : [], true);
       }
     } catch (err) {
-      showStatus('error', err?.message || '导入失败');
+      showJobStatus('error', err?.message || '导入失败', [], true);
     } finally {
       state.busy = false;
       renderWebMode();
@@ -469,6 +532,8 @@ export function initClipTab({
       const res = await ext.runtime.sendMessage({
         action: 'IMPORT_CLIPPED_TEXT',
         ...getTargetParams(title),
+        tabId: state.tabId,
+        trackJob: true,
         title,
         bodyMarkdown: body,
       });
@@ -500,6 +565,8 @@ export function initClipTab({
       const res = await ext.runtime.sendMessage({
         action: 'IMPORT_BATCH_URLS',
         ...getTargetParams('批量网页导入'),
+        tabId: state.tabId,
+        trackJob: true,
         urls: raw,
       });
       if (!res?.ok) {
