@@ -28,11 +28,11 @@
   let hostEl = null;
   let triggerCtrl = null;
   let panelCtrl = null;
+  let positioner = null;
   let tsCheckbox = null;
   let formatHint = null;
   let aiCheckbox = null;
   let mountScheduled = false;
-  let positionScheduled = false;
   let lastCheckedUrl = location.href;
 
   async function sendBgMessage(payload) {
@@ -79,36 +79,8 @@
     hostEl.classList.toggle('bili2nlm-dark', styles.detectDarkMode(['#arc_toolbar_report']));
   }
 
-  function positionPanel() {
-    if (!panelCtrl || !triggerCtrl || !state.panelOpen) return;
-    const rect = triggerCtrl.el.getBoundingClientRect();
-    const prevMaxHeight = panelCtrl.el.style.maxHeight;
-    panelCtrl.el.style.maxHeight = 'none';
-    const panelWidth = panelCtrl.el.offsetWidth || 376;
-    const panelHeight = Math.max(panelCtrl.el.scrollHeight || 0, panelCtrl.el.offsetHeight || 0, 320);
-    panelCtrl.el.style.maxHeight = prevMaxHeight;
-
-    const pos = styles.computePanelPosition({
-      triggerRect: rect,
-      panelWidth,
-      panelHeight,
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
-    });
-
-    panelCtrl.el.style.left = `${pos.left}px`;
-    panelCtrl.el.style.top = `${pos.top}px`;
-    panelCtrl.el.style.bottom = 'auto';
-    panelCtrl.el.style.maxHeight = `${pos.maxHeight}px`;
-  }
-
   function schedulePositionPanel() {
-    if (!state.panelOpen || positionScheduled) return;
-    positionScheduled = true;
-    requestAnimationFrame(() => {
-      positionScheduled = false;
-      positionPanel();
-    });
+    positioner?.schedule();
   }
 
   function syncSubtitleDisplay() {
@@ -410,48 +382,26 @@
         await panelCtrl.loadNotebooks(true);
         schedulePositionPanel();
       },
-      onClose: () => {
-        state.panelOpen = false;
-        triggerCtrl.setActive(false);
-      },
-    });
-    buildBilibiliOptionsSlot();
-
-    shadowRoot.appendChild(triggerCtrl.el);
-    shadowRoot.appendChild(panelCtrl.el);
-
-    triggerCtrl.el.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      state.panelOpen = !state.panelOpen;
-      triggerCtrl.setActive(state.panelOpen);
-      panelCtrl.setOpen(state.panelOpen);
-      if (state.panelOpen) {
-        positionPanel();
+      onToggle: async (isOpen) => {
+        state.panelOpen = isOpen;
+        triggerCtrl.setActive(isOpen);
+        if (!isOpen) return;
+        positioner?.update();
         await initContextData();
         if (!panelCtrl.state.notebooksLoaded && !panelCtrl.state.notebooksLoading) {
           await panelCtrl.loadNotebooks(false);
           schedulePositionPanel();
         }
-      }
+      },
     });
+    buildBilibiliOptionsSlot();
 
-    document.addEventListener('click', (e) => {
-      if (!state.panelOpen) return;
-      if (!e.composedPath().includes(hostEl)) {
-        state.panelOpen = false;
-        triggerCtrl.setActive(false);
-        panelCtrl.setOpen(false);
-      }
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && state.panelOpen) {
-        state.panelOpen = false;
-        triggerCtrl.setActive(false);
-        panelCtrl.setOpen(false);
-      }
-    });
-    window.addEventListener('resize', schedulePositionPanel);
-    window.addEventListener('scroll', schedulePositionPanel, { passive: true });
+    triggerCtrl.el.popoverTargetElement = panelCtrl.el;
+    triggerCtrl.el.popoverTargetAction = 'toggle';
+    positioner = uiLib.createPanelPositioner(triggerCtrl.el, panelCtrl.el);
+
+    shadowRoot.appendChild(triggerCtrl.el);
+    shadowRoot.appendChild(panelCtrl.el);
   }
 
   function findMountTarget() {

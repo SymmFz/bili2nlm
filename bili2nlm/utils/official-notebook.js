@@ -94,23 +94,18 @@ async function fetchOfficialWithRetry(
   let attempt = 0;
 
   while (true) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
     let resp;
 
     try {
-      resp = await fetchFn(url, { ...options, signal: controller.signal });
+      resp = await fetchFn(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });
     } catch (err) {
-      clearTimeout(timer);
-      if (err?.name === 'AbortError') {
+      if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
         throw new NotebookLMError('TIMEOUT', timeoutMessage);
       }
       throw new NotebookLMError(
         'NETWORK_ERROR',
         `官方 API 网络请求失败（${url}）：${err?.message || String(err)}`
       );
-    } finally {
-      clearTimeout(timer);
     }
 
     if (resp.status === 429 && attempt < maxRateLimitRetries) {

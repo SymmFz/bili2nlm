@@ -14,24 +14,15 @@
   let panelCtrl = null;
   let currentCmd = null;
   let pageMode = 'url';
-  let activeKeyHandler = null;
-  let activeOutsideClickHandler = null;
 
   function closePicker() {
-    if (activeKeyHandler) {
-      document.removeEventListener('keydown', activeKeyHandler);
-      activeKeyHandler = null;
-    }
-    if (activeOutsideClickHandler) {
-      document.removeEventListener('click', activeOutsideClickHandler);
-      activeOutsideClickHandler = null;
-    }
-    if (pickerHost) {
-      pickerHost.remove();
-      pickerHost = null;
-    }
+    const host = pickerHost;
+    pickerHost = null;
     panelCtrl = null;
     currentCmd = null;
+    if (host) {
+      host.remove();
+    }
   }
 
   function renderTopSlot(cmd) {
@@ -202,29 +193,10 @@
     });
     panelCtrl.setNewTitleDefault(cmd.title || document.title || '网页剪藏');
     renderTopSlot(cmd);
-    panelCtrl.setOpen(true);
 
     root.appendChild(panelCtrl.el);
     document.documentElement.appendChild(pickerHost);
-
-    activeKeyHandler = (e) => {
-      if (e.key === 'Escape') {
-        closePicker();
-      }
-    };
-    document.addEventListener('keydown', activeKeyHandler);
-
-    const outsideClickHandler = (e) => {
-      if (pickerHost && !e.composedPath().includes(pickerHost)) {
-        closePicker();
-      }
-    };
-    activeOutsideClickHandler = outsideClickHandler;
-    requestAnimationFrame(() => {
-      if (activeOutsideClickHandler === outsideClickHandler) {
-        document.addEventListener('click', outsideClickHandler);
-      }
-    });
+    panelCtrl.setOpen(true);
 
     const settingsRes = await ext.runtime.sendMessage({ action: 'GET_SETTINGS' });
     if (settingsRes?.ok) {

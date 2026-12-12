@@ -140,6 +140,7 @@
     centered = false,
     onSubmit,
     onRefresh,
+    onToggle,
     onClose,
   } = {}) {
     const state = {
@@ -168,6 +169,7 @@
 
     const panel = document.createElement('div');
     panel.className = centered ? 'panel centered' : 'panel';
+    panel.setAttribute('popover', 'auto');
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-label', '导入到 Gemini Notebook');
 
@@ -471,10 +473,17 @@
         api.loadNotebooks(true);
       }
     });
+    panel.addEventListener('toggle', (e) => {
+      const isOpen = e.newState === 'open';
+      state.open = isOpen;
+      panel.classList.toggle('open', isOpen);
+      onToggle?.(isOpen);
+      if (!isOpen) {
+        onClose?.();
+      }
+    });
     closeBtn.addEventListener('click', () => {
-      state.open = false;
-      render();
-      onClose?.();
+      api.setOpen(false);
     });
     submitBtn.addEventListener('click', () => {
       onSubmit?.(api.getSubmitParams());
@@ -487,8 +496,18 @@
       state,
       render,
       setOpen(open) {
-        state.open = Boolean(open);
-        render();
+        const wantOpen = Boolean(open);
+        if (!panel.isConnected) {
+          state.open = wantOpen;
+          render();
+          return;
+        }
+        const isOpen = panel.matches(':popover-open');
+        if (wantOpen && !isOpen) {
+          panel.showPopover();
+        } else if (!wantOpen && isOpen) {
+          panel.hidePopover();
+        }
       },
       setSubtitle(text) {
         subtitleEl.textContent = String(text || '');
@@ -676,9 +695,51 @@
     }
   }
 
+  function createPanelPositioner(triggerEl, panelEl) {
+    let scheduled = false;
+    const isOpen = () => panelEl.matches(':popover-open') || panelEl.classList.contains('open');
+
+    function update() {
+      if (!isOpen()) return;
+      const rect = triggerEl.getBoundingClientRect();
+      const prevMaxHeight = panelEl.style.maxHeight;
+      panelEl.style.maxHeight = 'none';
+      const panelWidth = panelEl.offsetWidth || 376;
+      const panelHeight = Math.max(panelEl.scrollHeight || 0, panelEl.offsetHeight || 0, 320);
+      panelEl.style.maxHeight = prevMaxHeight;
+
+      const pos = styles.computePanelPosition({
+        triggerRect: rect,
+        panelWidth,
+        panelHeight,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+      });
+
+      panelEl.style.left = `${pos.left}px`;
+      panelEl.style.top = `${pos.top}px`;
+      panelEl.style.bottom = 'auto';
+      panelEl.style.maxHeight = `${pos.maxHeight}px`;
+    }
+
+    function schedule() {
+      if (!isOpen() || scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(() => {
+        scheduled = false;
+        update();
+      });
+    }
+
+    window.addEventListener('resize', schedule);
+    window.addEventListener('scroll', schedule, { passive: true });
+    return { update, schedule };
+  }
+
   globalThis.__GNC_CLIPPER_UI__ = {
     createTriggerButton,
     createNotebookPanel,
+    createPanelPositioner,
     showToast,
   };
 })();

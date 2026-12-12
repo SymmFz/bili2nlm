@@ -122,20 +122,16 @@ function resolveAllowedOrigin(finalUrl) {
 }
 
 async function fetchWithTimeout(fetchFn, url, options, timeoutMs, timeoutMessage) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetchFn(url, { ...options, signal: controller.signal });
+    return await fetchFn(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });
   } catch (err) {
-    if (err?.name === 'AbortError') {
+    if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
       throw new NotebookLMError('TIMEOUT', timeoutMessage);
     }
     throw new NotebookLMError(
       'NETWORK_ERROR',
       `网络请求失败（${url}）：${err?.message || String(err)}`
     );
-  } finally {
-    clearTimeout(timer);
   }
 }
 

@@ -4,6 +4,7 @@ import test from 'node:test';
 
 import {
   buildContextMenuSpecs,
+  dispatchToTabClipper,
   extractPageFromTab,
 } from '../bili2nlm/utils/context-menus.js';
 import {
@@ -72,7 +73,7 @@ test('manifest enforces Gemini Notebook Clipper branding, minimal permissions, a
   assert.equal(manifest.optional_host_permissions, undefined);
 });
 
-test('extractPageFromTab injects Readability, Turndown, and page-extractor in order', async () => {
+test('extractPageFromTab injects Defuddle and page-extractor in order', async () => {
   let injectedFiles = null;
   const fakeExt = {
     scripting: {
@@ -85,12 +86,38 @@ test('extractPageFromTab injects Readability, Turndown, and page-extractor in or
 
   const extracted = await extractPageFromTab(fakeExt, 42);
   assert.deepEqual(injectedFiles, [
-    'vendor/Readability.js',
-    'vendor/turndown.js',
+    'vendor/defuddle.full.js',
     'ui/page-extractor.js',
   ]);
   for (const rel of injectedFiles) {
     assert.ok(existsSync(new URL(`../bili2nlm/${rel}`, import.meta.url)), `missing ${rel}`);
   }
   assert.equal(extracted.title, 'Doc');
+});
+
+test('dispatchToTabClipper injects Defuddle before page-extractor and page-clipper', async () => {
+  let injectedFiles = null;
+  const fakeExt = {
+    scripting: {
+      async executeScript(opts) {
+        if (opts.func && !injectedFiles) {
+          return [{ result: false }];
+        }
+        if (opts.files) {
+          injectedFiles = opts.files;
+          return [{ result: undefined }];
+        }
+        return [{ result: true }];
+      },
+    },
+  };
+
+  await dispatchToTabClipper(fakeExt, 99, { type: 'OPEN_PICKER', sourceType: 'page' });
+  assert.deepEqual(injectedFiles, [
+    'ui/overlay-styles.js',
+    'ui/clipper-ui.js',
+    'vendor/defuddle.full.js',
+    'ui/page-extractor.js',
+    'ui/page-clipper.js',
+  ]);
 });

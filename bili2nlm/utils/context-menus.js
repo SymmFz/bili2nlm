@@ -9,10 +9,15 @@ import {
   truncateLabel,
 } from './web-clipper.js';
 
+const PAGE_EXTRACTOR_FILES = [
+  'vendor/defuddle.full.js',
+  'ui/page-extractor.js',
+];
+
 const PAGE_CLIPPER_FILES = [
   'ui/overlay-styles.js',
   'ui/clipper-ui.js',
-  'ui/page-extractor.js',
+  ...PAGE_EXTRACTOR_FILES,
   'ui/page-clipper.js',
 ];
 
@@ -125,7 +130,7 @@ export async function extractPageFromTab(ext, tabId) {
   }
   const results = await ext.scripting.executeScript({
     target: { tabId },
-    files: ['vendor/Readability.js', 'vendor/turndown.js', 'ui/page-extractor.js'],
+    files: PAGE_EXTRACTOR_FILES,
   });
   const extracted = results?.[0]?.result;
   if (!extracted) {

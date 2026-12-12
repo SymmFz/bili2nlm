@@ -242,7 +242,8 @@
     .trigger-icon { display: inline-flex; color: var(--b2n-accent); }
     .panel {
       position: fixed;
-      z-index: 2147483640;
+      inset: auto;
+      margin: 0;
       width: 376px;
       max-width: calc(100vw - 24px);
       max-height: calc(100vh - 24px);
@@ -259,6 +260,7 @@
       color: var(--b2n-text);
       font-size: 13px;
     }
+    .panel:popover-open,
     .panel.open { display: flex; }
     .panel.centered {
       top: 18px;
