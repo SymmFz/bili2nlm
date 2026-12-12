@@ -35,8 +35,24 @@
   let positionScheduled = false;
   let lastCheckedUrl = location.href;
 
-  function sendBgMessage(payload) {
-    return ext.runtime.sendMessage(payload);
+  async function sendBgMessage(payload) {
+    try {
+      const res = await ext.runtime.sendMessage(payload);
+      if (!res || typeof res !== 'object') {
+        return {
+          ok: false,
+          errorCode: 'BG_DISCONNECTED',
+          errorMessage: '扩展后台未返回响应（可能因耗时过长或扩展已重载），请点击重试。',
+        };
+      }
+      return res;
+    } catch (err) {
+      return {
+        ok: false,
+        errorCode: 'BG_DISCONNECTED',
+        errorMessage: `与扩展后台通信中断（${err?.message || '连接已断开'}），请点击重试。`,
+      };
+    }
   }
 
   function parseVideoKey(urlStr) {

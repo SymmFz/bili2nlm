@@ -17,6 +17,9 @@ const AI_CONCLUSION_URL = 'https://api.bilibili.com/x/web-interface/view/conclus
 const PLAYURL_WBI_URL = 'https://api.bilibili.com/x/player/wbi/playurl';
 
 const DEFAULT_MAX_AUDIO_BYTES = 180 * 1024 * 1024;
+const DEFAULT_AUDIO_CONNECT_TIMEOUT_MS = 15000;
+const DEFAULT_AUDIO_STALL_TIMEOUT_MS = 15000;
+const DEFAULT_AUDIO_TOTAL_TIMEOUT_MS = 90000;
 
 const SUBTITLE_LANG_PRIORITY = [
   'zh-CN',
@@ -532,34 +535,153 @@ export async function fetchLowestAudioStream(video, { fetchFn = fetch } = {}) {
   };
 }
 
+function scoreAudioCandidateHost(urlStr) {
+  try {
+    const host = new URL(urlStr).hostname.toLowerCase();
+    const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':');
+    if (
+      isIp ||
+      host.includes('.mcdn.') ||
+      host.startsWith('mcdn.') ||
+      host.includes('pcdn') ||
+      host.endsWith('.szbdyd.com') ||
+      host === 'szbdyd.com'
+    ) {
+      return 2;
+    }
+    return host.startsWith('upos-') ? 0 : 1;
+  } catch {
+    return 2;
+  }
+}
+
 /**
- * 下载 B 站纯音频流字节数据（依次尝试主链接与备用 CDN）
- * @param {Awaited<ReturnType<typeof fetchLowestAudioStream>>} audioStream
- * @param {{ fetchFn?: typeof fetch, maxBytes?: number }} [options]
+ * 音频 CDN 候选地址排序去重：优先官方 UPOS/常规 CDN，将易卡死的 mcdn/PCDN 降级为兜底
+ */
+export function prioritizeAudioCandidates(audioStream) {
+  const raw = [audioStream?.url, ...(audioStream?.backupUrls || [])].filter(
+    (u) => typeof u === 'string' && u.trim().length > 0
+  );
+  const deduped = [...new Set(raw)];
+  return deduped
+    .map((url, idx) => ({ url, idx, tier: scoreAudioCandidateHost(url) }))
+    .sort((a, b) => a.tier - b.tier || a.idx - b.idx)
+    .map((item) => item.url);
+}
+
+function concatUint8Chunks(chunks, totalBytes) {
+  const merged = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged.buffer;
+}
+
+async function readAudioResponseWithStallTimeout(
+  resp,
+  { controller, maxBytes, stallTimeoutMs, markTimedOut }
+) {
+  const runWithStall = (promiseFn, onStall) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        markTimedOut('stall');
+        controller.abort();
+        onStall?.();
+        reject(new Error('音频流传输停滞超时'));
+      }, stallTimeoutMs);
+      promiseFn().then(
+        (val) => {
+          clearTimeout(timer);
+          resolve(val);
+        },
+        (err) => {
+          clearTimeout(timer);
+          reject(err);
+        }
+      );
+    });
+
+  if (resp.body && typeof resp.body.getReader === 'function') {
+    const reader = resp.body.getReader();
+    const chunks = [];
+    let receivedBytes = 0;
+    try {
+      while (true) {
+        const { done, value } =
+          (await runWithStall(() => reader.read(), () => reader.cancel().catch(() => {}))) || {};
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+        receivedBytes += chunk.byteLength;
+        if (receivedBytes > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error(
+            `音频体积过大（${Math.round(receivedBytes / 1024 / 1024)} MB，超过 ${Math.round(
+              maxBytes / 1024 / 1024
+            )} MB 限制）`
+          );
+        }
+        chunks.push(chunk);
+      }
+      return concatUint8Chunks(chunks, receivedBytes);
+    } finally {
+      reader.releaseLock?.();
+    }
+  }
+
+  return runWithStall(() => resp.arrayBuffer());
+}
+
+/**
+ * 下载 B 站纯音频流字节数据（优选官方 CDN，带连接/停流/总超时并自动切换备用节点）
  */
 export async function downloadAudioBuffer(
   audioStream,
-  { fetchFn = fetch, maxBytes = DEFAULT_MAX_AUDIO_BYTES } = {}
+  {
+    fetchFn = fetch,
+    maxBytes = DEFAULT_MAX_AUDIO_BYTES,
+    connectTimeoutMs = DEFAULT_AUDIO_CONNECT_TIMEOUT_MS,
+    stallTimeoutMs = DEFAULT_AUDIO_STALL_TIMEOUT_MS,
+    totalTimeoutMs = DEFAULT_AUDIO_TOTAL_TIMEOUT_MS,
+  } = {}
 ) {
-  const candidates = [audioStream?.url, ...(audioStream?.backupUrls || [])].filter(Boolean);
+  const candidates = prioritizeAudioCandidates(audioStream);
   if (candidates.length === 0) {
     throw new Error('没有可用的音频流下载地址');
   }
 
   let lastError = null;
   for (const url of candidates) {
+    const controller = new AbortController();
+    let timeoutReason = '';
+    const markTimedOut = (reason) => {
+      if (!timeoutReason) timeoutReason = reason;
+    };
+    const totalTimer = setTimeout(() => {
+      markTimedOut('total');
+      controller.abort();
+    }, totalTimeoutMs);
+    const connectTimer = setTimeout(() => {
+      markTimedOut('connect');
+      controller.abort();
+    }, connectTimeoutMs);
+
     try {
       const resp = await fetchFn(url, {
         method: 'GET',
         credentials: 'omit',
+        signal: controller.signal,
       });
+      clearTimeout(connectTimer);
 
       if (!resp.ok) {
         lastError = new Error(`音频流下载失败（HTTP ${resp.status}）`);
         continue;
       }
 
-      const contentLen = Number.parseInt(resp.headers.get('content-length') || '0', 10);
+      const contentLen = Number.parseInt(resp.headers?.get?.('content-length') || '0', 10);
       if (contentLen > maxBytes) {
         throw new Error(
           `音频体积过大（${Math.round(contentLen / 1024 / 1024)} MB，超过 ${Math.round(
@@ -568,7 +690,12 @@ export async function downloadAudioBuffer(
         );
       }
 
-      const buffer = await resp.arrayBuffer();
+      const buffer = await readAudioResponseWithStallTimeout(resp, {
+        controller,
+        maxBytes,
+        stallTimeoutMs,
+        markTimedOut,
+      });
       if (!buffer || buffer.byteLength === 0) {
         lastError = new Error('下载到的音频文件为空');
         continue;
@@ -585,12 +712,25 @@ export async function downloadAudioBuffer(
         mimeType: audioStream.mimeType || 'audio/mp4',
       };
     } catch (err) {
-      lastError = err;
-      if (String(err?.message || '').includes('音频体积过大')) {
-        throw err;
+      if (String(err?.message || '').includes('音频体积过大')) throw err;
+      if (timeoutReason || err?.name === 'AbortError') {
+        const label =
+          timeoutReason === 'connect'
+            ? '连接超时'
+            : timeoutReason === 'stall'
+              ? '传输停滞超时'
+              : '下载总超时';
+        lastError = new Error(`音频流${label}`);
+      } else {
+        lastError = err;
       }
+    } finally {
+      clearTimeout(connectTimer);
+      clearTimeout(totalTimer);
     }
   }
 
-  throw lastError || new Error('下载 B 站音频流失败');
+  throw new Error(
+    `下载 B 站音频流失败（已尝试 ${candidates.length} 个节点：${lastError?.message || '未知网络错误'}）`
+  );
 }

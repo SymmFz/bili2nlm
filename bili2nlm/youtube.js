@@ -119,15 +119,24 @@
     triggerCtrl.startProgress(20, 90, { factor: 0.08, intervalMs: 240 });
     schedulePositionPanel();
 
-    const res = await ext.runtime.sendMessage({
-      action: 'IMPORT_URL',
-      url: cleanUrl,
-      title,
-      mode: submitParams.mode,
-      notebookId: submitParams.notebookId,
-      notebookTitle: submitParams.notebookTitle,
-      newNotebookTitle: submitParams.newNotebookTitle || title,
-    });
+    let res;
+    try {
+      res = await ext.runtime.sendMessage({
+        action: 'IMPORT_URL',
+        url: cleanUrl,
+        title,
+        mode: submitParams.mode,
+        notebookId: submitParams.notebookId,
+        notebookTitle: submitParams.notebookTitle,
+        newNotebookTitle: submitParams.newNotebookTitle || title,
+      });
+    } catch (err) {
+      res = {
+        ok: false,
+        errorCode: 'BG_DISCONNECTED',
+        errorMessage: `与扩展后台通信中断（${err?.message || '连接已断开'}），请点击重试。`,
+      };
+    }
 
     if (!res?.ok) {
       panelCtrl.setError(
