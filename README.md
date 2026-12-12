@@ -4,8 +4,7 @@
 
 ## 安装
 
-- **Firefox 商店**：前往 [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/bili2nlm/) 安装。
-- **手动安装**：从 [GitHub Releases](https://github.com/SymmFz/bili2nlm/releases) 下载 `.xpi` 文件拖入 Firefox。
+前往 [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/bili2nlm/) 安装。
 
 ## 功能
 
