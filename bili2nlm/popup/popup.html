@@ -49,19 +49,7 @@
             <button id="clip-refresh-btn" type="button" class="mini-icon-btn" title="刷新笔记本列表">↻</button>
           </div>
 
-          <div class="segmented-row">
-            <button id="clip-target-existing" type="button" class="seg-btn active">已有笔记本</button>
-            <button id="clip-target-new" type="button" class="seg-btn">新建笔记本</button>
-          </div>
-
-          <div id="clip-existing-group" class="field-group">
-            <input id="clip-notebook-filter" type="text" class="text-input" placeholder="搜索笔记本名称..." />
-            <select id="clip-notebook-select" class="select"></select>
-          </div>
-
-          <div id="clip-new-group" class="field-group hidden">
-            <input id="clip-new-title" type="text" class="text-input" placeholder="输入新建笔记本名称" />
-          </div>
+          <div id="clip-notebook-combobox-slot"></div>
 
           <button id="clip-submit-btn" type="button" class="clip-primary-btn">导入当前页</button>
 
@@ -233,6 +221,7 @@
       </footer>
     </main>
 
+    <script src="../ui/notebook-combobox.js"></script>
     <script type="module" src="popup.js"></script>
   </body>
 </html>

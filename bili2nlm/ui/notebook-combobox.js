@@ -1,0 +1,451 @@
+/**
+ * 统一笔记本组合选择器（搜索已有笔记本 + 智能新建 Sticky Footer）
+ * - 零依赖、零 innerHTML，兼容 Shadow DOM 悬浮面板与 Popup 页面
+ * - 导出 globalThis.__GNC_NOTEBOOK_COMBOBOX__
+ */
+(() => {
+  if (globalThis.__GNC_NOTEBOOK_COMBOBOX__) return;
+
+  function computeComboboxViewModel({
+    notebooks = [],
+    query = '',
+    lastNotebookId = '',
+    defaultNewTitle = '',
+  } = {}) {
+    const rawQuery = String(query || '').trim();
+    const kw = rawQuery.toLowerCase();
+    const list = Array.isArray(notebooks) ? notebooks : [];
+
+    let items = [];
+    let exactMatch = false;
+
+    if (!kw) {
+      const lastItem = lastNotebookId ? list.find((n) => n.id === lastNotebookId) : null;
+      const rest = lastItem ? list.filter((n) => n.id !== lastNotebookId) : list;
+      items = (lastItem ? [lastItem, ...rest] : rest).map((nb) => ({
+        ...nb,
+        isLastUsed: Boolean(lastNotebookId && nb.id === lastNotebookId),
+        matchTier: 0,
+      }));
+    } else {
+      const scored = [];
+      for (let i = 0; i < list.length; i++) {
+        const nb = list[i];
+        const titleLower = String(nb.title || '').trim().toLowerCase();
+        if (!titleLower.includes(kw)) continue;
+        let matchTier = 2;
+        if (titleLower === kw) {
+          matchTier = 0;
+          exactMatch = true;
+        } else if (titleLower.startsWith(kw)) {
+          matchTier = 1;
+        }
+        scored.push({
+          ...nb,
+          isLastUsed: Boolean(lastNotebookId && nb.id === lastNotebookId),
+          matchTier,
+          origIdx: i,
+        });
+      }
+      scored.sort((a, b) => {
+        if (a.matchTier !== b.matchTier) return a.matchTier - b.matchTier;
+        if (a.isLastUsed !== b.isLastUsed) return a.isLastUsed ? -1 : 1;
+        return a.origIdx - b.origIdx;
+      });
+      items = scored.map(({ origIdx: _ignored, ...rest }) => rest);
+    }
+
+    let createOption = null;
+    if (!kw) {
+      const fallbackTitle = String(defaultNewTitle || '').trim() || '新建笔记本';
+      createOption = { title: fallbackTitle, isFromQuery: false };
+    } else if (!exactMatch) {
+      createOption = { title: rawQuery, isFromQuery: true };
+    }
+
+    return {
+      items,
+      exactMatch,
+      createOption,
+      totalNavigable: items.length + (createOption ? 1 : 0),
+    };
+  }
+
+  function appendHighlightedText(container, text, query) {
+    const str = String(text || '');
+    const kw = String(query || '').trim();
+    if (!kw) {
+      container.textContent = str;
+      return;
+    }
+    const lower = str.toLowerCase();
+    const kwLower = kw.toLowerCase();
+    const idx = lower.indexOf(kwLower);
+    if (idx === -1) {
+      container.textContent = str;
+      return;
+    }
+    if (idx > 0) container.appendChild(document.createTextNode(str.slice(0, idx)));
+    const mark = document.createElement('mark');
+    mark.className = 'nb-combo-mark';
+    mark.textContent = str.slice(idx, idx + kw.length);
+    container.appendChild(mark);
+    if (idx + kw.length < str.length) {
+      container.appendChild(document.createTextNode(str.slice(idx + kw.length)));
+    }
+  }
+
+  function createNotebookCombobox({ onChange, onOpenChange } = {}) {
+    const state = {
+      notebooks: [],
+      lastNotebookId: '',
+      defaultNewTitle: '',
+      loading: false,
+      mode: 'existing',
+      selectedNotebookId: '',
+      newNotebookTitle: '',
+      query: '',
+      open: false,
+      activeIndex: 0,
+    };
+
+    const root = document.createElement('div');
+    root.className = 'nb-combo';
+
+    const control = document.createElement('div');
+    control.className = 'nb-combo-control';
+
+    const newBadge = document.createElement('span');
+    newBadge.className = 'nb-combo-badge hidden';
+    newBadge.textContent = '新建';
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'nb-combo-input';
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-autocomplete', 'list');
+    input.setAttribute('aria-expanded', 'false');
+    input.placeholder = '搜索已有笔记本，或输入新名称创建...';
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'nb-combo-toggle';
+    toggleBtn.setAttribute('aria-label', '展开或收起笔记本列表');
+    toggleBtn.textContent = '▾';
+
+    control.appendChild(newBadge);
+    control.appendChild(input);
+    control.appendChild(toggleBtn);
+
+    const dropdown = document.createElement('div');
+    dropdown.className = 'nb-combo-dropdown hidden';
+
+    const listEl = document.createElement('div');
+    listEl.className = 'nb-combo-list';
+    listEl.setAttribute('role', 'listbox');
+
+    const footerEl = document.createElement('div');
+    footerEl.className = 'nb-combo-footer hidden';
+
+    dropdown.appendChild(listEl);
+    dropdown.appendChild(footerEl);
+    root.appendChild(control);
+    root.appendChild(dropdown);
+
+    function getSelectedNotebook() {
+      return state.notebooks.find((n) => n.id === state.selectedNotebookId) || null;
+    }
+
+    function getSelection() {
+      const nb = getSelectedNotebook();
+      return {
+        mode: state.mode,
+        notebookId: state.mode === 'existing' ? state.selectedNotebookId : '',
+        notebookTitle: state.mode === 'existing' ? nb?.title || '' : '',
+        newNotebookTitle:
+          state.mode === 'new'
+            ? String(state.newNotebookTitle || state.defaultNewTitle || '新建笔记本').trim()
+            : '',
+      };
+    }
+
+    function syncControlDisplay() {
+      if (state.open) {
+        newBadge.classList.add('hidden');
+        return;
+      }
+      if (state.loading) {
+        newBadge.classList.add('hidden');
+        input.value = '';
+        input.placeholder = '正在加载笔记本列表...';
+        return;
+      }
+      input.placeholder = '搜索已有笔记本，或输入新名称创建...';
+      if (state.mode === 'new') {
+        newBadge.classList.remove('hidden');
+        input.value = state.newNotebookTitle || state.defaultNewTitle || '新建笔记本';
+      } else {
+        newBadge.classList.add('hidden');
+        const nb = getSelectedNotebook();
+        input.value = nb ? `${nb.emoji || '📓'} ${nb.title}` : '';
+      }
+    }
+
+    function clearChildren(el) {
+      while (el.firstChild) el.removeChild(el.firstChild);
+    }
+
+    function commitExisting(nb) {
+      state.mode = 'existing';
+      state.selectedNotebookId = nb.id;
+      state.query = '';
+      closeDropdown();
+      onChange?.(getSelection());
+    }
+
+    function commitCreate(title) {
+      state.mode = 'new';
+      state.newNotebookTitle = String(title || '').trim() || state.defaultNewTitle || '新建笔记本';
+      state.query = '';
+      closeDropdown();
+      onChange?.(getSelection());
+    }
+
+    function renderDropdown() {
+      if (!state.open) return;
+      clearChildren(listEl);
+      clearChildren(footerEl);
+
+      if (state.loading) {
+        const empty = document.createElement('div');
+        empty.className = 'nb-combo-empty';
+        empty.textContent = '正在加载笔记本列表...';
+        listEl.appendChild(empty);
+        footerEl.classList.add('hidden');
+        return;
+      }
+
+      const vm = computeComboboxViewModel({
+        notebooks: state.notebooks,
+        query: state.query,
+        lastNotebookId: state.lastNotebookId,
+        defaultNewTitle: state.defaultNewTitle,
+      });
+
+      if (vm.totalNavigable === 0) {
+        state.activeIndex = -1;
+      } else if (state.activeIndex < 0 || state.activeIndex >= vm.totalNavigable) {
+        state.activeIndex = 0;
+      }
+
+      if (vm.items.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'nb-combo-empty';
+        empty.textContent =
+          state.notebooks.length === 0
+            ? '暂无已有笔记本，可直接选择下方新建'
+            : '无匹配的已有笔记本';
+        listEl.appendChild(empty);
+      } else {
+        vm.items.forEach((nb, idx) => {
+          const opt = document.createElement('button');
+          opt.type = 'button';
+          opt.className = 'nb-combo-item';
+          opt.setAttribute('role', 'option');
+          const isSelected = state.mode === 'existing' && state.selectedNotebookId === nb.id;
+          if (isSelected) opt.classList.add('is-selected');
+          if (idx === state.activeIndex) opt.classList.add('is-active');
+
+          const main = document.createElement('span');
+          main.className = 'nb-combo-item-main';
+          const emojiSpan = document.createElement('span');
+          emojiSpan.className = 'nb-combo-emoji';
+          emojiSpan.textContent = nb.emoji || '📓';
+          const titleSpan = document.createElement('span');
+          titleSpan.className = 'nb-combo-title';
+          appendHighlightedText(titleSpan, nb.title, state.query);
+          main.appendChild(emojiSpan);
+          main.appendChild(titleSpan);
+
+          const meta = document.createElement('span');
+          meta.className = 'nb-combo-meta';
+          if (nb.isLastUsed) {
+            const pill = document.createElement('span');
+            pill.className = 'nb-combo-pill';
+            pill.textContent = '上次使用';
+            meta.appendChild(pill);
+          } else if (typeof nb.sourceCount === 'number') {
+            meta.textContent = `${nb.sourceCount} 来源`;
+          }
+          if (isSelected) {
+            const check = document.createElement('span');
+            check.className = 'nb-combo-check';
+            check.textContent = '✓';
+            meta.appendChild(check);
+          }
+
+          opt.appendChild(main);
+          opt.appendChild(meta);
+          opt.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            commitExisting(nb);
+          });
+          listEl.appendChild(opt);
+        });
+      }
+
+      if (vm.createOption) {
+        footerEl.classList.remove('hidden');
+        const createBtn = document.createElement('button');
+        createBtn.type = 'button';
+        createBtn.className = 'nb-combo-create';
+        const createIdx = vm.items.length;
+        if (state.activeIndex === createIdx) createBtn.classList.add('is-active');
+        const plus = document.createElement('span');
+        plus.className = 'nb-combo-plus';
+        plus.textContent = '＋';
+        const label = document.createElement('span');
+        label.className = 'nb-combo-create-text';
+        label.textContent = `新建笔记本「${vm.createOption.title}」`;
+        createBtn.appendChild(plus);
+        createBtn.appendChild(label);
+        createBtn.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          commitCreate(vm.createOption.title);
+        });
+        footerEl.appendChild(createBtn);
+      } else {
+        footerEl.classList.add('hidden');
+      }
+    }
+
+    function openDropdown() {
+      if (state.open) return;
+      state.open = true;
+      state.query = '';
+      state.activeIndex = 0;
+      input.value = '';
+      input.setAttribute('aria-expanded', 'true');
+      control.classList.add('is-open');
+      dropdown.classList.remove('hidden');
+      syncControlDisplay();
+      renderDropdown();
+      onOpenChange?.(true);
+    }
+
+    function closeDropdown() {
+      if (!state.open) return;
+      state.open = false;
+      state.query = '';
+      input.setAttribute('aria-expanded', 'false');
+      control.classList.remove('is-open');
+      dropdown.classList.add('hidden');
+      syncControlDisplay();
+      onOpenChange?.(false);
+    }
+
+    input.addEventListener('focus', () => openDropdown());
+    input.addEventListener('input', () => {
+      if (!state.open) openDropdown();
+      state.query = input.value;
+      state.activeIndex = 0;
+      renderDropdown();
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (state.open) {
+          e.preventDefault();
+          e.stopPropagation();
+          closeDropdown();
+        }
+        return;
+      }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (!state.open) {
+          openDropdown();
+          return;
+        }
+        const vm = computeComboboxViewModel({
+          notebooks: state.notebooks,
+          query: state.query,
+          lastNotebookId: state.lastNotebookId,
+          defaultNewTitle: state.defaultNewTitle,
+        });
+        if (vm.totalNavigable === 0) return;
+        const delta = e.key === 'ArrowDown' ? 1 : -1;
+        state.activeIndex = (state.activeIndex + delta + vm.totalNavigable) % vm.totalNavigable;
+        renderDropdown();
+        return;
+      }
+      if (e.key === 'Enter' && state.open) {
+        e.preventDefault();
+        const vm = computeComboboxViewModel({
+          notebooks: state.notebooks,
+          query: state.query,
+          lastNotebookId: state.lastNotebookId,
+          defaultNewTitle: state.defaultNewTitle,
+        });
+        if (state.activeIndex >= 0 && state.activeIndex < vm.items.length) {
+          commitExisting(vm.items[state.activeIndex]);
+        } else if (vm.createOption && state.activeIndex === vm.items.length) {
+          commitCreate(vm.createOption.title);
+        }
+      }
+    });
+    input.addEventListener('blur', () => {
+      closeDropdown();
+    });
+    toggleBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      if (state.open) {
+        closeDropdown();
+      } else {
+        input.focus();
+        openDropdown();
+      }
+    });
+
+    return {
+      el: root,
+      getSelection,
+      closeDropdown,
+      setNotebooks(notebooks, { lastNotebookId, loading } = {}) {
+        if (Array.isArray(notebooks)) state.notebooks = notebooks;
+        if (typeof lastNotebookId === 'string') state.lastNotebookId = lastNotebookId;
+        if (typeof loading === 'boolean') state.loading = loading;
+        if (state.mode === 'existing') {
+          const hasCurrent = state.notebooks.some((n) => n.id === state.selectedNotebookId);
+          if (!hasCurrent) {
+            const hasLast =
+              state.lastNotebookId && state.notebooks.some((n) => n.id === state.lastNotebookId);
+            state.selectedNotebookId = hasLast ? state.lastNotebookId : state.notebooks[0]?.id || '';
+          }
+        }
+        syncControlDisplay();
+        renderDropdown();
+      },
+      setDefaultNewTitle(title) {
+        const clean = String(title || '').trim();
+        state.defaultNewTitle = clean;
+        if (state.mode === 'new' && !state.newNotebookTitle) {
+          state.newNotebookTitle = clean;
+        }
+        syncControlDisplay();
+        renderDropdown();
+      },
+      setSelection({ mode, notebookId, newNotebookTitle } = {}) {
+        if (mode === 'new' || mode === 'existing') state.mode = mode;
+        if (typeof notebookId === 'string') state.selectedNotebookId = notebookId;
+        if (typeof newNotebookTitle === 'string') state.newNotebookTitle = newNotebookTitle.trim();
+        syncControlDisplay();
+        renderDropdown();
+      },
+    };
+  }
+
+  globalThis.__GNC_NOTEBOOK_COMBOBOX__ = {
+    computeComboboxViewModel,
+    createNotebookCombobox,
+  };
+})();

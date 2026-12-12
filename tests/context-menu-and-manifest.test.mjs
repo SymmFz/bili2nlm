@@ -115,6 +115,7 @@ test('dispatchToTabClipper injects Defuddle before page-extractor and page-clipp
   await dispatchToTabClipper(fakeExt, 99, { type: 'OPEN_PICKER', sourceType: 'page' });
   assert.deepEqual(injectedFiles, [
     'ui/overlay-styles.js',
+    'ui/notebook-combobox.js',
     'ui/clipper-ui.js',
     'vendor/defuddle.full.js',
     'ui/page-extractor.js',

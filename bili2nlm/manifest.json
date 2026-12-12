@@ -48,12 +48,12 @@
   "content_scripts": [
     {
       "matches": ["https://www.bilibili.com/video/*"],
-      "js": ["ui/overlay-styles.js", "ui/clipper-ui.js", "content.js"],
+      "js": ["ui/overlay-styles.js", "ui/notebook-combobox.js", "ui/clipper-ui.js", "content.js"],
       "run_at": "document_idle"
     },
     {
       "matches": ["*://*.youtube.com/*"],
-      "js": ["ui/overlay-styles.js", "ui/clipper-ui.js", "youtube.js"],
+      "js": ["ui/overlay-styles.js", "ui/notebook-combobox.js", "ui/clipper-ui.js", "youtube.js"],
       "run_at": "document_idle"
     }
   ],

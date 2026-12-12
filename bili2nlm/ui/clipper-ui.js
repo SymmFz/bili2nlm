@@ -7,6 +7,7 @@
 
   const ext = globalThis.browser ?? globalThis.chrome;
   const styles = globalThis.__GNC_OVERLAY_STYLES__;
+  const comboLib = globalThis.__GNC_NOTEBOOK_COMBOBOX__;
   const TOAST_HOST_ID = 'gnc-toast-host';
   let toastHideTimer = null;
 
@@ -213,50 +214,27 @@
     const topSlot = document.createElement('div');
     topSlot.className = 'section hidden';
 
-    const tabs = document.createElement('div');
-    tabs.className = 'tabs';
-    const tabExisting = document.createElement('button');
-    tabExisting.type = 'button';
-    tabExisting.className = 'tab-btn active';
-    tabExisting.textContent = '已有笔记本';
-    const tabNew = document.createElement('button');
-    tabNew.type = 'button';
-    tabNew.className = 'tab-btn';
-    tabNew.textContent = '新建笔记本';
-    tabs.appendChild(tabExisting);
-    tabs.appendChild(tabNew);
-
-    const existingSection = document.createElement('div');
-    existingSection.className = 'section';
-    const existingLabel = document.createElement('div');
-    existingLabel.className = 'field-label';
-    const existingLabelText = document.createElement('span');
-    existingLabelText.textContent = '选择目标笔记本';
+    const targetSection = document.createElement('div');
+    targetSection.className = 'section';
+    const targetLabel = document.createElement('div');
+    targetLabel.className = 'field-label';
+    const targetLabelText = document.createElement('span');
+    targetLabelText.textContent = '目标笔记本';
     const notebookCountHint = document.createElement('span');
     notebookCountHint.className = 'hint-text';
-    existingLabel.appendChild(existingLabelText);
-    existingLabel.appendChild(notebookCountHint);
-    const filterInput = document.createElement('input');
-    filterInput.type = 'text';
-    filterInput.className = 'input';
-    filterInput.placeholder = '搜索笔记本名称...';
-    const notebookSelect = document.createElement('select');
-    notebookSelect.className = 'select';
-    existingSection.appendChild(existingLabel);
-    existingSection.appendChild(filterInput);
-    existingSection.appendChild(notebookSelect);
+    targetLabel.appendChild(targetLabelText);
+    targetLabel.appendChild(notebookCountHint);
 
-    const newSection = document.createElement('div');
-    newSection.className = 'section hidden';
-    const newLabel = document.createElement('div');
-    newLabel.className = 'field-label';
-    newLabel.textContent = '新笔记本名称';
-    const newTitleInput = document.createElement('input');
-    newTitleInput.type = 'text';
-    newTitleInput.className = 'input';
-    newTitleInput.placeholder = '输入新建笔记本名称';
-    newSection.appendChild(newLabel);
-    newSection.appendChild(newTitleInput);
+    const combobox = comboLib.createNotebookCombobox({
+      onChange(sel) {
+        state.mode = sel.mode;
+        state.selectedNotebookId = sel.notebookId;
+        state.newNotebookTitle = sel.newNotebookTitle;
+        render();
+      },
+    });
+    targetSection.appendChild(targetLabel);
+    targetSection.appendChild(combobox.el);
 
     const optionsSlot = document.createElement('div');
     optionsSlot.className = 'options-group hidden';
@@ -276,65 +254,10 @@
 
     panel.appendChild(header);
     panel.appendChild(topSlot);
-    panel.appendChild(tabs);
-    panel.appendChild(existingSection);
-    panel.appendChild(newSection);
+    panel.appendChild(targetSection);
     panel.appendChild(optionsSlot);
     panel.appendChild(submitBtn);
     panel.appendChild(statusBox);
-
-    function renderNotebookOptions() {
-      const keyword = state.searchFilter.trim().toLowerCase();
-      const filtered = keyword
-        ? state.notebooks.filter((nb) => nb.title.toLowerCase().includes(keyword))
-        : state.notebooks;
-
-      clearEl(notebookSelect);
-
-      if (state.notebooksLoading) {
-        const opt = document.createElement('option');
-        opt.value = '';
-        opt.textContent = '正在加载笔记本列表...';
-        notebookSelect.appendChild(opt);
-        notebookSelect.disabled = true;
-        notebookCountHint.textContent = '';
-        return;
-      }
-
-      if (filtered.length === 0) {
-        const opt = document.createElement('option');
-        opt.value = '';
-        opt.textContent =
-          state.notebooks.length === 0
-            ? '暂无已有笔记本（可切换「新建笔记本」）'
-            : '无匹配搜索结果的笔记本';
-        notebookSelect.appendChild(opt);
-        notebookSelect.disabled = true;
-        notebookCountHint.textContent = `${state.notebooks.length} 个`;
-        return;
-      }
-
-      notebookSelect.disabled = false;
-      notebookCountHint.textContent = `共 ${state.notebooks.length} 个`;
-
-      let hasSelected = false;
-      for (const nb of filtered) {
-        const opt = document.createElement('option');
-        opt.value = nb.id;
-        const countSuffix = typeof nb.sourceCount === 'number' ? `（${nb.sourceCount} 个来源）` : '';
-        opt.textContent = `${nb.emoji} ${nb.title}${countSuffix}`;
-        if (nb.id === state.selectedNotebookId) {
-          opt.selected = true;
-          hasSelected = true;
-        }
-        notebookSelect.appendChild(opt);
-      }
-
-      if (!hasSelected && filtered[0]) {
-        state.selectedNotebookId = filtered[0].id;
-        notebookSelect.value = filtered[0].id;
-      }
-    }
 
     function render() {
       panel.classList.toggle('open', state.open);
@@ -346,21 +269,31 @@
         accountBadge.textContent = `账号 #${state.accountIndex}${emailPart}`;
       }
 
-      const isExisting = state.mode === 'existing';
-      tabExisting.classList.toggle('active', isExisting);
-      tabNew.classList.toggle('active', !isExisting);
-      existingSection.classList.toggle('hidden', !isExisting);
-      newSection.classList.toggle('hidden', isExisting);
+      notebookCountHint.textContent = state.notebooksLoading
+        ? '加载中...'
+        : state.notebooks.length > 0
+          ? `共 ${state.notebooks.length} 个`
+          : '';
 
-      if (state.newNotebookTitle && newTitleInput.value !== state.newNotebookTitle) {
-        newTitleInput.value = state.newNotebookTitle;
+      combobox.setNotebooks(state.notebooks, {
+        lastNotebookId: state.lastNotebookId,
+        loading: state.notebooksLoading,
+      });
+      const sel = combobox.getSelection();
+      state.mode = sel.mode;
+      state.selectedNotebookId = sel.notebookId;
+      if (sel.mode === 'new' && sel.newNotebookTitle) {
+        state.newNotebookTitle = sel.newNotebookTitle;
       }
 
-      renderNotebookOptions();
-
-      const canSubmitExisting = !isExisting || Boolean(state.selectedNotebookId);
-      submitBtn.disabled = state.busy || !canSubmitExisting;
-      submitBtn.textContent = state.busy ? '处理中...' : '开始导入';
+      const canSubmit = state.mode === 'new' || Boolean(state.selectedNotebookId);
+      const canSubmitExisting = canSubmit;
+      submitBtn.disabled = state.busy || !canSubmit;
+      submitBtn.textContent = state.busy
+        ? '处理中...'
+        : state.mode === 'new'
+          ? '新建并导入'
+          : '开始导入';
 
       clearEl(statusActions);
       statusBox.className = 'status-box';
@@ -447,25 +380,6 @@
       }
     }
 
-    tabExisting.addEventListener('click', () => {
-      state.mode = 'existing';
-      render();
-    });
-    tabNew.addEventListener('click', () => {
-      state.mode = 'new';
-      render();
-    });
-    filterInput.addEventListener('input', (e) => {
-      state.searchFilter = e.target.value;
-      renderNotebookOptions();
-    });
-    notebookSelect.addEventListener('change', (e) => {
-      state.selectedNotebookId = e.target.value;
-      render();
-    });
-    newTitleInput.addEventListener('input', (e) => {
-      state.newNotebookTitle = e.target.value;
-    });
     refreshBtn.addEventListener('click', () => {
       if (onRefresh) {
         onRefresh();
@@ -477,6 +391,7 @@
       const isOpen = e.newState === 'open';
       state.open = isOpen;
       panel.classList.toggle('open', isOpen);
+      if (!isOpen) combobox.closeDropdown();
       onToggle?.(isOpen);
       if (!isOpen) {
         onClose?.();
@@ -515,7 +430,7 @@
       setNewTitleDefault(text) {
         const clean = String(text || '').trim();
         state.newNotebookTitle = clean;
-        newTitleInput.value = clean;
+        combobox.setDefaultNewTitle(clean);
       },
       applySettings(settingsRes) {
         if (!settingsRes?.ok || !settingsRes.settings) return;
@@ -531,6 +446,11 @@
         state.mode = settingsRes.settings.defaultTargetMode || 'existing';
         state.lastNotebookId = settingsRes.settings.lastNotebookId || '';
         state.notebookHomeUrl = settingsRes.notebookHomeUrl || state.notebookHomeUrl;
+        combobox.setSelection({
+          mode: state.mode,
+          notebookId: state.selectedNotebookId || state.lastNotebookId,
+          newNotebookTitle: state.newNotebookTitle,
+        });
         render();
       },
       async loadNotebooks(forceRefresh = false) {
@@ -572,13 +492,7 @@
         return state.notebooks.find((n) => n.id === state.selectedNotebookId) || null;
       },
       getSubmitParams() {
-        const nb = api.getSelectedNotebook();
-        return {
-          mode: state.mode,
-          notebookId: state.selectedNotebookId,
-          notebookTitle: nb?.title || '',
-          newNotebookTitle: newTitleInput.value.trim() || state.newNotebookTitle,
-        };
+        return combobox.getSelection();
       },
       addCreatedNotebook(nb) {
         if (!nb?.id) return;
@@ -594,6 +508,7 @@
         state.selectedNotebookId = nb.id;
         state.lastNotebookId = nb.id;
         state.mode = 'existing';
+        combobox.setSelection({ mode: 'existing', notebookId: nb.id });
         render();
       },
       setBusy(busy, message = '') {

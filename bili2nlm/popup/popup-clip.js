@@ -23,13 +23,7 @@ export function initClipTab({
   const modeArticleBtn = document.getElementById('clip-mode-article');
 
   const refreshBtn = document.getElementById('clip-refresh-btn');
-  const targetExistingBtn = document.getElementById('clip-target-existing');
-  const targetNewBtn = document.getElementById('clip-target-new');
-  const existingGroupEl = document.getElementById('clip-existing-group');
-  const newGroupEl = document.getElementById('clip-new-group');
-  const filterInput = document.getElementById('clip-notebook-filter');
-  const notebookSelect = document.getElementById('clip-notebook-select');
-  const newTitleInput = document.getElementById('clip-new-title');
+  const comboboxSlotEl = document.getElementById('clip-notebook-combobox-slot');
   const submitBtn = document.getElementById('clip-submit-btn');
 
   const statusBoxEl = document.getElementById('clip-status-box');
@@ -59,8 +53,20 @@ export function initClipTab({
     notebooksLoaded: false,
     notebooksLoading: false,
     selectedNotebookId: '',
+    newNotebookTitle: '',
     busy: false,
   };
+
+  const combobox = globalThis.__GNC_NOTEBOOK_COMBOBOX__.createNotebookCombobox({
+    onChange(sel) {
+      state.targetMode = sel.mode;
+      state.selectedNotebookId = sel.notebookId;
+      state.newNotebookTitle = sel.newNotebookTitle;
+      renderWebMode();
+      updateSubmitDisabled();
+    },
+  });
+  comboboxSlotEl.appendChild(combobox.el);
 
   function clearEl(el) {
     while (el.firstChild) el.removeChild(el.firstChild);
@@ -104,68 +110,37 @@ export function initClipTab({
     webModeRowEl.classList.toggle('hidden', !isWeb);
     modeUrlBtn.classList.toggle('active', state.webClipMode === 'url');
     modeArticleBtn.classList.toggle('active', state.webClipMode === 'article');
+    const actionPrefix = state.targetMode === 'new' ? '新建并导入' : '导入';
     if (state.pageKind === 'youtube') {
-      submitBtn.textContent = state.busy ? '导入中...' : '导入 YouTube 视频';
+      submitBtn.textContent = state.busy ? '导入中...' : `${actionPrefix} YouTube 视频`;
     } else if (state.pageKind === 'bilibili') {
-      submitBtn.textContent = state.busy ? '导入中...' : '导入 B 站视频字幕';
+      submitBtn.textContent = state.busy ? '导入中...' : `${actionPrefix} B 站视频字幕`;
     } else if (state.pageKind === 'web') {
       submitBtn.textContent = state.busy
         ? '导入中...'
         : state.webClipMode === 'article'
-          ? '剪藏网页正文'
-          : '导入网页链接';
+          ? state.targetMode === 'new'
+            ? '新建并剪藏网页正文'
+            : '剪藏网页正文'
+          : `${actionPrefix}网页链接`;
     } else {
       submitBtn.textContent = '当前页面不支持直接剪藏';
     }
   }
 
-  function renderTargetMode() {
-    const isExisting = state.targetMode === 'existing';
-    targetExistingBtn.classList.toggle('active', isExisting);
-    targetNewBtn.classList.toggle('active', !isExisting);
-    existingGroupEl.classList.toggle('hidden', !isExisting);
-    newGroupEl.classList.toggle('hidden', isExisting);
-  }
-
   function renderNotebooks() {
-    const kw = filterInput.value.trim().toLowerCase();
-    const list = kw ? state.notebooks.filter((n) => n.title.toLowerCase().includes(kw)) : state.notebooks;
-    clearEl(notebookSelect);
-
-    if (state.notebooksLoading) {
-      const opt = document.createElement('option');
-      opt.value = '';
-      opt.textContent = '正在加载笔记本列表...';
-      notebookSelect.appendChild(opt);
-      notebookSelect.disabled = true;
-      return;
+    const settings = getCachedSettings();
+    combobox.setNotebooks(state.notebooks, {
+      lastNotebookId: settings?.lastNotebookId || '',
+      loading: state.notebooksLoading,
+    });
+    const sel = combobox.getSelection();
+    state.targetMode = sel.mode;
+    state.selectedNotebookId = sel.notebookId;
+    if (sel.mode === 'new' && sel.newNotebookTitle) {
+      state.newNotebookTitle = sel.newNotebookTitle;
     }
-
-    if (list.length === 0) {
-      const opt = document.createElement('option');
-      opt.value = '';
-      opt.textContent = state.notebooks.length === 0 ? '暂无笔记本（请切换新建）' : '无匹配笔记本';
-      notebookSelect.appendChild(opt);
-      notebookSelect.disabled = true;
-      return;
-    }
-
-    notebookSelect.disabled = false;
-    let hasSelected = false;
-    for (const nb of list) {
-      const opt = document.createElement('option');
-      opt.value = nb.id;
-      opt.textContent = `${nb.emoji} ${nb.title}`;
-      if (nb.id === state.selectedNotebookId) {
-        opt.selected = true;
-        hasSelected = true;
-      }
-      notebookSelect.appendChild(opt);
-    }
-    if (!hasSelected && list[0]) {
-      state.selectedNotebookId = list[0].id;
-      notebookSelect.value = list[0].id;
-    }
+    renderWebMode();
   }
 
   function updateSubmitDisabled() {
@@ -217,12 +192,12 @@ export function initClipTab({
   }
 
   function getTargetParams(fallbackTitle) {
-    const nb = state.notebooks.find((n) => n.id === state.selectedNotebookId);
+    const sel = combobox.getSelection();
     return {
-      mode: state.targetMode,
-      notebookId: state.selectedNotebookId,
-      notebookTitle: nb?.title || '',
-      newNotebookTitle: newTitleInput.value.trim() || fallbackTitle || '新建笔记本',
+      mode: sel.mode,
+      notebookId: sel.notebookId,
+      notebookTitle: sel.notebookTitle,
+      newNotebookTitle: sel.newNotebookTitle || fallbackTitle || '新建笔记本',
     };
   }
 
@@ -234,7 +209,7 @@ export function initClipTab({
     ];
     state.selectedNotebookId = created.id;
     state.targetMode = 'existing';
-    renderTargetMode();
+    combobox.setSelection({ mode: 'existing', notebookId: created.id });
     renderNotebooks();
     updateSubmitDisabled();
   }
@@ -256,7 +231,7 @@ export function initClipTab({
     state.pageKind = classified.kind;
     pageTitleEl.textContent = state.pageTitle;
     pageUrlEl.textContent = state.pageUrl || '仅支持 http/https 网页；可使用下方手动输入';
-    newTitleInput.value = state.pageTitle;
+    combobox.setDefaultNewTitle(state.pageTitle);
 
     pageBadgeEl.className = 'page-badge';
     if (state.pageKind === 'youtube') {
@@ -388,21 +363,6 @@ export function initClipTab({
     renderWebMode();
     persistSettings({ webClipMode: 'article' });
   });
-  targetExistingBtn.addEventListener('click', () => {
-    state.targetMode = 'existing';
-    renderTargetMode();
-    updateSubmitDisabled();
-  });
-  targetNewBtn.addEventListener('click', () => {
-    state.targetMode = 'new';
-    renderTargetMode();
-    updateSubmitDisabled();
-  });
-  filterInput.addEventListener('input', renderNotebooks);
-  notebookSelect.addEventListener('change', (e) => {
-    state.selectedNotebookId = e.target.value;
-    updateSubmitDisabled();
-  });
   refreshBtn.addEventListener('click', () => {
     hideStatus();
     loadNotebooks(true);
@@ -487,8 +447,11 @@ export function initClipTab({
   const initialSettings = getCachedSettings();
   state.webClipMode = initialSettings.webClipMode === 'article' ? 'article' : 'url';
   state.targetMode = initialSettings.defaultTargetMode === 'new' ? 'new' : 'existing';
+  combobox.setSelection({
+    mode: state.targetMode,
+    notebookId: initialSettings.lastNotebookId || '',
+  });
   syncEngineBadge(initialSettings);
-  renderTargetMode();
   detectActiveTab();
   if (autoLoadNotebooks) {
     loadNotebooks(false);

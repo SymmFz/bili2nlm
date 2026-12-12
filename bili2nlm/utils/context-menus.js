@@ -16,6 +16,7 @@ const PAGE_EXTRACTOR_FILES = [
 
 const PAGE_CLIPPER_FILES = [
   'ui/overlay-styles.js',
+  'ui/notebook-combobox.js',
   'ui/clipper-ui.js',
   ...PAGE_EXTRACTOR_FILES,
   'ui/page-clipper.js',
