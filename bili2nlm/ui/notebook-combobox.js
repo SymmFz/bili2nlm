@@ -79,6 +79,7 @@
     selectedNotebookId = '',
     lastNotebookId = '',
     defaultNewTitle = '',
+    newNotebookTitle = '',
   } = {}) {
     const rawQuery = String(query || '').trim();
     const fallbackTitle = String(defaultNewTitle || '').trim() || '新建笔记本';
@@ -102,6 +103,7 @@
       if (fallbackNb) {
         return { action: 'existing', notebook: fallbackNb };
       }
+      return { action: 'create', title: String(newNotebookTitle || '').trim() || fallbackTitle };
     }
 
     return { action: 'create', title: fallbackTitle };
@@ -257,6 +259,7 @@
         selectedNotebookId: state.selectedNotebookId,
         lastNotebookId: state.lastNotebookId,
         defaultNewTitle: state.defaultNewTitle,
+        newNotebookTitle: state.newNotebookTitle,
       });
       newBtn.classList.toggle('is-active', isNewMode);
       newBtn.setAttribute('aria-pressed', isNewMode ? 'true' : 'false');
@@ -562,6 +565,7 @@
         selectedNotebookId: state.selectedNotebookId,
         lastNotebookId: state.lastNotebookId,
         defaultNewTitle: state.defaultNewTitle,
+        newNotebookTitle: state.newNotebookTitle,
       });
       if (next.action === 'existing') {
         commitExisting(next.notebook);

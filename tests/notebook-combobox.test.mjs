@@ -163,6 +163,18 @@ test('quick create in new mode with no existing notebooks stays in create mode',
     }),
     { action: 'create', title: '默认标题' }
   );
+
+  assert.deepEqual(
+    resolveQuickCreateAction({
+      mode: 'new',
+      open: false,
+      query: '',
+      notebooks: [],
+      defaultNewTitle: '默认标题',
+      newNotebookTitle: '  自定义标题  ',
+    }),
+    { action: 'create', title: '自定义标题' }
+  );
 });
 
 test('quick create while dropdown is open with exact-match query selects existing notebook', () => {
