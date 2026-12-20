@@ -225,6 +225,16 @@ function serializeBatchError(err) {
   };
 }
 
+function assertUploadNotFailed(res) {
+  const state = String(res?.sourceState || '').toUpperCase();
+  if (state === 'FAILED' || state === 'ERROR') {
+    const err = new Error(`来源处理失败（state=${state}）`);
+    err.code = 'SOURCE_FAILED';
+    err.details = { sourceId: res?.sourceId || null };
+    throw err;
+  }
+}
+
 /**
  * 按「导入同一笔记本」或「每文件新建笔记本（支持单行覆盖与同名去重）」执行批量上传
  *
@@ -339,6 +349,7 @@ export async function runLocalFileImportBatch({
       onItemUpdate?.(item.id, { status: 'uploading', notebookId: targetId, notebookTitle: targetTitle });
       try {
         const res = await uploadFile(targetId, item);
+        assertUploadNotFailed(res);
         succeeded += 1;
         lastNotebookId = targetId;
         lastNotebookTitle = targetTitle;
@@ -453,6 +464,7 @@ export async function runLocalFileImportBatch({
 
     try {
       const res = await uploadFile(targetId, item);
+      assertUploadNotFailed(res);
       succeeded += 1;
       lastNotebookId = targetId;
       lastNotebookTitle = targetTitle;

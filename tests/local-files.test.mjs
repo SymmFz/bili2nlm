@@ -348,3 +348,33 @@ test('legacy uploadAudioSource preserves full 120-char base before extension', a
   assert.equal(res.sourceTitle, `${base120}.m4a`);
   assert.equal(res.sourceTitle.length, 124);
 });
+
+test('runLocalFileImportBatch marks immediate FAILED or ERROR sourceState as error so rows remain retryable', async () => {
+  const updates = [];
+  const items = [
+    { id: 1, filename: 'bad1.pdf', stem: 'bad1', mimeType: 'application/pdf' },
+    { id: 2, filename: 'ok.pdf', stem: 'ok', mimeType: 'application/pdf' },
+  ];
+  const res = await runLocalFileImportBatch({
+    items,
+    targetMode: 'single',
+    globalTarget: { mode: 'existing', notebookId: 'nb-1', notebookTitle: '默认本' },
+    async createNotebook() {
+      throw new Error('should not create');
+    },
+    async uploadFile(_nbId, item) {
+      return item.id === 1
+        ? { sourceId: 'src-bad', sourceState: 'FAILED' }
+        : { sourceId: 'src-ok', sourceState: 'PROCESSING' };
+    },
+    onItemUpdate(id, update) {
+      updates.push({ id, status: update.status, errorCode: update.errorCode });
+    },
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.succeeded, 1);
+  assert.equal(res.failedCount, 1);
+  assert.equal(res.results[0].errorCode, 'SOURCE_FAILED');
+  assert.ok(updates.some((u) => u.id === 1 && u.status === 'error' && u.errorCode === 'SOURCE_FAILED'));
+});
