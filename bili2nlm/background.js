@@ -3,17 +3,8 @@
  * 统一调度 B 站字幕/AI总结/纯音频提取与 Google NotebookLM RPC / 上传请求。
  */
 
-import {
-  downloadAudioBuffer,
-  extractVideoSubtitle,
-  fetchLowestAudioStream,
-  fetchVideoMetadata,
-} from './utils/bilibili.js';
-import {
-  buildSourceTitle,
-  formatMetadataFallbackDocument,
-  formatSubtitleDocument,
-} from './utils/formatter.js';
+import { downloadAudioBuffer, extractVideoSubtitle, fetchLowestAudioStream, fetchVideoMetadata } from './utils/bilibili.js';
+import { buildSourceTitle, formatMetadataFallbackDocument, formatSubtitleDocument } from './utils/formatter.js';
 import {
   ALL_HOST_ORIGINS,
   addTextSourceByMode,
@@ -28,32 +19,10 @@ import {
   uploadAudioSourceByMode,
 } from './utils/notebook-provider.js';
 import { NotebookLMError, clearTokenCache } from './utils/notebooklm.js';
-import {
-  clearOfficialAuth,
-  getAuthStatusSummary,
-  getOAuthRedirectUri,
-  saveManualToken,
-  startOAuthLogin,
-} from './utils/official-auth.js';
-import {
-  dispatchToTabClipper,
-  extractPageFromTab,
-  handleContextMenuClick,
-  syncContextMenus,
-} from './utils/context-menus.js';
-import {
-  getSettings,
-  mergeSettingsPatch,
-  normalizeAccountIndex,
-  saveAccountEmail,
-  saveLastOAuthError,
-  saveSettings,
-} from './utils/storage.js';
-import {
-  buildNotebookCacheKey,
-  createBackgroundJobCoordinator,
-  createNotebookListCache,
-} from './utils/import-jobs.js';
+import { clearOfficialAuth, getAuthStatusSummary, getOAuthRedirectUri, saveManualToken, startOAuthLogin } from './utils/official-auth.js';
+import { dispatchToTabClipper, extractPageFromTab, handleContextMenuClick, syncContextMenus } from './utils/context-menus.js';
+import { getSettings, mergeSettingsPatch, normalizeAccountIndex, saveAccountEmail, saveLastOAuthError, saveSettings } from './utils/storage.js';
+import { buildNotebookCacheKey, createBackgroundJobCoordinator, createNotebookListCache } from './utils/import-jobs.js';
 import { classifyUrl, formatClippedPageDocument, parseBatchUrls } from './utils/web-clipper.js';
 
 const ext = globalThis.browser ?? globalThis.chrome;
@@ -332,6 +301,15 @@ async function handleMessage(message, sender = null) {
     case 'GET_IMPORT_JOB': {
       const tabId = typeof message.tabId === 'number' ? message.tabId : null;
       return { ok: true, job: jobCoordinator.getTabJob(tabId) };
+    }
+
+    case 'RECORD_LOCAL_IMPORT': {
+      const { settings, accountIndex } = await prepareContext(message);
+      const cacheKey = buildNotebookCacheKey(settings, accountIndex);
+      const createdList = Array.isArray(message.createdNotebooks) ? message.createdNotebooks : [];
+      for (const nb of createdList) notebookListCache.prependNotebook(cacheKey, nb);
+      await recordLastNotebook(message.lastNotebookId, message.lastNotebookTitle);
+      return { ok: true };
     }
 
     case 'EXTRACT_TAB_ARTICLE': {

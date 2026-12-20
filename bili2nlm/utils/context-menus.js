@@ -2,6 +2,7 @@
  * 右键双路径菜单注册、动态标题刷新与按需脚本注入调度模块
  */
 
+import { parseLocalFileUrl } from './local-files.js';
 import { getNotebookHomeUrlForSettings } from './notebook-provider.js';
 import {
   CONTEXT_MENU_IDS,
@@ -24,6 +25,51 @@ const PAGE_CLIPPER_FILES = [
 ];
 
 let menuSyncQueue = Promise.resolve();
+let badgeResetTimer = null;
+
+/**
+ * 打开或复用独立本地文件导入标签页（零额外权限）
+ * @param {any} ext
+ * @param {{ hintFilename?: string }} [options]
+ */
+export async function openLocalFileImporter(ext, { hintFilename = '' } = {}) {
+  const baseUrl = ext?.runtime?.getURL?.('files/files.html');
+  if (!baseUrl) return null;
+  const cleanHint = String(hintFilename || '').trim();
+  const targetUrl = cleanHint ? `${baseUrl}?hint=${encodeURIComponent(cleanHint)}` : baseUrl;
+
+  try {
+    const existingTabs = (await ext?.tabs?.query?.({ url: `${baseUrl}*` })) || [];
+    const existing = existingTabs.find((t) => typeof t?.id === 'number');
+    if (existing) {
+      await ext.tabs.update(existing.id, {
+        active: true,
+        ...(cleanHint ? { url: targetUrl } : {}),
+      });
+      if (typeof existing.windowId === 'number') {
+        await ext.windows?.update?.(existing.windowId, { focused: true }).catch(() => {});
+      }
+      return existing;
+    }
+  } catch {
+    // 无 matching 查询权限或环境不支持时直接新建标签页
+  }
+  return ext?.tabs?.create?.({ url: targetUrl }) ?? null;
+}
+
+function flashActionBadge(ext, text, color) {
+  if (!ext?.action?.setBadgeText) return;
+  try {
+    clearTimeout(badgeResetTimer);
+    Promise.resolve(ext.action.setBadgeBackgroundColor?.({ color })).catch(() => {});
+    Promise.resolve(ext.action.setBadgeText({ text })).catch(() => {});
+    badgeResetTimer = setTimeout(() => {
+      Promise.resolve(ext.action.setBadgeText({ text: '' })).catch(() => {});
+    }, 3000);
+  } catch {
+    // 忽略徽标 API 异常
+  }
+}
 
 /**
  * 构建双路径右键菜单配置列表（动态显示上次使用的笔记本名称）
@@ -83,6 +129,24 @@ export function buildContextMenuSpecs(lastNotebookTitle = '') {
       title: '选择笔记本…',
       contexts: ['link'],
       targetUrlPatterns: ['http://*/*', 'https://*/*'],
+    },
+    {
+      id: CONTEXT_MENU_IDS.LOCAL_ROOT,
+      title: '发送到 Gemini Notebook',
+      contexts: ['page', 'selection'],
+      documentUrlPatterns: ['file:///*'],
+    },
+    {
+      id: CONTEXT_MENU_IDS.LOCAL_FILE_IMPORT,
+      parentId: CONTEXT_MENU_IDS.LOCAL_ROOT,
+      title: '导入本地文件…',
+      contexts: ['page'],
+    },
+    {
+      id: CONTEXT_MENU_IDS.LOCAL_FILE_SELECTION,
+      parentId: CONTEXT_MENU_IDS.LOCAL_ROOT,
+      title: `导入选中文本${suffix}`,
+      contexts: ['selection'],
     },
   ];
 }
@@ -187,6 +251,42 @@ export async function handleContextMenuClick(ext, info, tab, { getSettings, impo
 
   const pageUrl = info.pageUrl || tab.url || '';
   const pageTitle = tab.title || pageUrl;
+
+  if (route.sourceType === 'local_file_import') {
+    const localFile = parseLocalFileUrl(pageUrl);
+    await openLocalFileImporter(ext, { hintFilename: localFile?.filename || '' });
+    return;
+  }
+
+  if (route.sourceType === 'local_selection') {
+    const localFile = parseLocalFileUrl(pageUrl);
+    if (route.mode === 'picker') {
+      try {
+        if (ext?.action?.openPopup) {
+          await ext.action.openPopup();
+          return;
+        }
+      } catch {
+        // 回退打开独立导入页
+      }
+      await openLocalFileImporter(ext, { hintFilename: localFile?.filename || '' });
+      return;
+    }
+    try {
+      const res = await importClippedText({
+        title: localFile?.filename || pageTitle || '本地文件摘录',
+        url: '',
+        selectionText: info.selectionText || '',
+        mode: 'existing',
+        notebookId: settings.lastNotebookId,
+        notebookTitle: settings.lastNotebookTitle,
+      });
+      flashActionBadge(ext, res?.ok ? '✓' : '!', res?.ok ? '#137333' : '#b3261e');
+    } catch {
+      flashActionBadge(ext, '!', '#b3261e');
+    }
+    return;
+  }
 
   if (route.mode === 'picker') {
     let sourceType = 'page';

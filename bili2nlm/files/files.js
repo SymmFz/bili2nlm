@@ -1,0 +1,720 @@
+/**
+ * 独立本地文件导入页面（零额外权限）
+ * - 支持多选与拖拽导入文档 / 音频 / 图片（单文件 ≤ 200 MiB）
+ * - 方案 Y：顶部双态分段「导入同一笔记本 | 每文件新建笔记本」，
+ *   后者默认按去扩展名文件名各自新建（同名自动去重合并），单行可懒挂载 combobox 改选已有笔记本
+ */
+import {
+  LOCAL_FILE_ACCEPT,
+  formatFileSize,
+  runLocalFileImportBatch,
+  validateLocalFile,
+} from '../utils/local-files.js';
+import {
+  createNotebookByMode,
+  getNotebookHomeUrlForSettings,
+  getNotebookOriginsForSettings,
+  isOfficialApiMode,
+  uploadFileSourceByMode,
+} from '../utils/notebook-provider.js';
+import { getSettings } from '../utils/storage.js';
+
+const ext = globalThis.browser ?? globalThis.chrome;
+
+const engineBadgeEl = document.getElementById('files-engine-badge');
+const openNlmLinkEl = document.getElementById('files-open-nlm-link');
+const permBannerEl = document.getElementById('files-permission-banner');
+const grantPermBtnEl = document.getElementById('files-grant-perm-btn');
+const hintBannerEl = document.getElementById('files-hint-banner');
+const hintTextEl = document.getElementById('files-hint-text');
+
+const dropzoneEl = document.getElementById('files-dropzone');
+const fileInputEl = document.getElementById('file-input');
+const skipNoticeEl = document.getElementById('files-skip-notice');
+
+const refreshBtnEl = document.getElementById('files-refresh-btn');
+const modeSingleBtnEl = document.getElementById('target-mode-single');
+const modePerFileBtnEl = document.getElementById('target-mode-per-file');
+const globalComboSlotEl = document.getElementById('global-combobox-slot');
+const perFileHintEl = document.getElementById('per-file-hint');
+
+const queueCardEl = document.getElementById('files-queue-card');
+const queueTitleEl = document.getElementById('files-queue-title');
+const clearBtnEl = document.getElementById('files-clear-btn');
+const queueListEl = document.getElementById('files-queue-list');
+const submitBtnEl = document.getElementById('files-submit-btn');
+const statusBoxEl = document.getElementById('files-status-box');
+const statusTextEl = document.getElementById('files-status-text');
+const statusActionsEl = document.getElementById('files-status-actions');
+
+fileInputEl.accept = LOCAL_FILE_ACCEPT;
+
+const state = {
+  settings: null,
+  notebooks: [],
+  notebooksLoading: false,
+  targetMode: 'single',
+  globalTarget: {
+    mode: 'existing',
+    notebookId: '',
+    notebookTitle: '',
+    newNotebookTitle: '',
+  },
+  singleCreatedNotebookId: '',
+  items: [],
+  nextItemId: 1,
+  activePickerItemId: null,
+  activeRowPicker: null,
+  busy: false,
+};
+
+const globalCombobox = globalThis.__GNC_NOTEBOOK_COMBOBOX__.createNotebookCombobox({
+  onChange(sel) {
+    state.globalTarget = {
+      mode: sel.mode,
+      notebookId: sel.notebookId,
+      notebookTitle: sel.notebookTitle,
+      newNotebookTitle: sel.newNotebookTitle,
+    };
+    state.singleCreatedNotebookId = '';
+    updateSubmitState();
+  },
+  onSubmit() {
+    if (!submitBtnEl.disabled) handleImport();
+  },
+});
+globalComboSlotEl.appendChild(globalCombobox.el);
+
+function clearEl(el) {
+  while (el.firstChild) el.removeChild(el.firstChild);
+}
+
+function showStatus(phase, message, actions = []) {
+  statusBoxEl.className = `clip-status ${phase}`;
+  statusTextEl.textContent = message;
+  clearEl(statusActionsEl);
+  for (const act of actions) statusActionsEl.appendChild(act);
+  statusBoxEl.classList.remove('hidden');
+}
+
+function hideStatus() {
+  statusBoxEl.classList.add('hidden');
+}
+
+function createLinkAction(url, text = '打开笔记本 ↗') {
+  const a = document.createElement('a');
+  a.className = 'clip-link';
+  a.href = url;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  a.textContent = text;
+  return a;
+}
+
+function createBtnAction(text, onClick) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn-mini';
+  btn.textContent = text;
+  btn.addEventListener('click', onClick);
+  return btn;
+}
+
+function buildErrorActions(errInfo, retryFn) {
+  const isOfficial = isOfficialApiMode(state.settings);
+  const code = errInfo?.errorCode || '';
+  const actions = [];
+  if (code === 'PERMISSION_REQUIRED') {
+    actions.push(createBtnAction('授权', () => requestNotebookPermissions()));
+  } else if (!isOfficial && (code === 'AUTH_REQUIRED' || code === 'PAGE_DRIFT')) {
+    actions.push(
+      createLinkAction(
+        errInfo?.notebookHomeUrl || getNotebookHomeUrlForSettings(state.settings),
+        '登录 Gemini Notebook ↗'
+      )
+    );
+  } else if (
+    code === 'CONFIG_REQUIRED' ||
+    code === 'PERMISSION_DENIED' ||
+    (isOfficial && code === 'AUTH_REQUIRED')
+  ) {
+    actions.push(
+      createBtnAction('前往设置', () => {
+        ext.runtime.sendMessage({ action: 'OPEN_OPTIONS' }).catch(() => {});
+      })
+    );
+  }
+  if (retryFn) actions.push(createBtnAction('重试', retryFn));
+  return actions;
+}
+
+function syncHeader() {
+  const s = state.settings || {};
+  openNlmLinkEl.href = getNotebookHomeUrlForSettings(s);
+  if (isOfficialApiMode(s)) {
+    engineBadgeEl.textContent = s.gcpProjectId || '官方 API';
+    engineBadgeEl.title = s.gcpProjectId ? `官方 API · ${s.gcpProjectId}` : '官方 API';
+  } else {
+    const label = `账号 #${s.googleAccountIndex ?? 0}`;
+    engineBadgeEl.textContent = label;
+    engineBadgeEl.title = label;
+  }
+}
+
+async function checkNotebookPermissions() {
+  if (!ext?.permissions?.contains || !state.settings) return true;
+  const origins = getNotebookOriginsForSettings(state.settings);
+  try {
+    const checks = await Promise.all(
+      origins.map((origin) => ext.permissions.contains({ origins: [origin] }))
+    );
+    const granted = checks.every(Boolean);
+    permBannerEl.classList.toggle('hidden', granted);
+    return granted;
+  } catch {
+    permBannerEl.classList.add('hidden');
+    return true;
+  }
+}
+
+async function requestNotebookPermissions() {
+  if (!ext?.permissions?.request || !state.settings) return false;
+  try {
+    await ext.permissions.request({ origins: getNotebookOriginsForSettings(state.settings) });
+    const granted = await checkNotebookPermissions();
+    if (granted) {
+      await loadNotebooks(true);
+    }
+    return granted;
+  } catch {
+    return false;
+  }
+}
+
+function closeActiveRowPicker() {
+  state.activePickerItemId = null;
+  state.activeRowPicker = null;
+}
+
+function syncGlobalCombobox() {
+  globalCombobox.setNotebooks(state.notebooks, {
+    lastNotebookId: state.settings?.lastNotebookId || '',
+    loading: state.notebooksLoading,
+  });
+  const sel = globalCombobox.getSelection();
+  state.globalTarget = {
+    mode: sel.mode,
+    notebookId: sel.notebookId,
+    notebookTitle: sel.notebookTitle,
+    newNotebookTitle: sel.newNotebookTitle,
+  };
+}
+
+function prependNotebookLocal(nb) {
+  if (!nb?.id) return;
+  state.notebooks = [
+    { id: nb.id, title: nb.title || '新建笔记本', emoji: '📓', sourceCount: null },
+    ...state.notebooks.filter((n) => n.id !== nb.id),
+  ];
+  if (state.settings) {
+    state.settings.lastNotebookId = nb.id;
+    state.settings.lastNotebookTitle = nb.title || nb.id;
+  }
+}
+
+async function loadNotebooks(forceRefresh = false) {
+  state.notebooksLoading = true;
+  refreshBtnEl.disabled = true;
+  syncGlobalCombobox();
+  updateSubmitState();
+
+  try {
+    const res = await ext.runtime.sendMessage({ action: 'LIST_NOTEBOOKS', forceRefresh });
+    state.notebooksLoading = false;
+    refreshBtnEl.disabled = false;
+    if (!res?.ok) {
+      syncGlobalCombobox();
+      updateSubmitState();
+      showStatus(
+        'error',
+        res?.errorMessage || '获取笔记本列表失败',
+        buildErrorActions(res, () => loadNotebooks(true))
+      );
+      return;
+    }
+    state.notebooks = res.notebooks || [];
+    if (!isOfficialApiMode(state.settings) && res.accountEmail) {
+      engineBadgeEl.textContent = res.accountEmail;
+    }
+    if (state.notebooks.length === 0 && state.globalTarget.mode === 'existing') {
+      globalCombobox.setSelection({
+        mode: 'new',
+        newNotebookTitle: state.items[0]?.stem || '新建笔记本',
+      });
+    } else if (
+      state.globalTarget.mode === 'existing' &&
+      !state.notebooks.some((n) => n.id === state.globalTarget.notebookId)
+    ) {
+      const hasLast =
+        state.settings?.lastNotebookId &&
+        state.notebooks.some((n) => n.id === state.settings.lastNotebookId);
+      globalCombobox.setSelection({
+        mode: 'existing',
+        notebookId: hasLast ? state.settings.lastNotebookId : state.notebooks[0]?.id || '',
+      });
+    }
+    syncGlobalCombobox();
+    if (state.targetMode === 'per-file') renderQueue();
+    updateSubmitState();
+  } catch (err) {
+    state.notebooksLoading = false;
+    refreshBtnEl.disabled = false;
+    syncGlobalCombobox();
+    updateSubmitState();
+    showStatus('error', err?.message || '获取笔记本列表失败', [
+      createBtnAction('重试', () => loadNotebooks(true)),
+    ]);
+  }
+}
+
+function getActionableItems() {
+  const retryable = state.items.filter((i) => i.status === 'pending' || i.status === 'error');
+  return retryable;
+}
+
+function updateSubmitState() {
+  const hasItems = state.items.length > 0;
+  queueCardEl.classList.toggle('hidden', !hasItems);
+  queueTitleEl.textContent = `已选 ${state.items.length} 个文件`;
+  clearBtnEl.disabled = state.busy;
+  modeSingleBtnEl.disabled = state.busy;
+  modePerFileBtnEl.disabled = state.busy;
+
+  const pendingItems = state.items.filter((i) => i.status === 'pending');
+  const failedItems = state.items.filter((i) => i.status === 'error');
+  const actionable = pendingItems.length + failedItems.length;
+
+  const canSingleTarget =
+    state.globalTarget.mode === 'new' || Boolean(state.globalTarget.notebookId);
+  const targetReady = state.targetMode === 'per-file' || canSingleTarget;
+
+  submitBtnEl.disabled = state.busy || actionable === 0 || !targetReady;
+  if (state.busy) {
+    submitBtnEl.textContent = '上传中...';
+  } else if (actionable === 0 && hasItems) {
+    submitBtnEl.textContent = '全部已导入';
+  } else if (pendingItems.length === 0 && failedItems.length > 0) {
+    submitBtnEl.textContent = `重试失败项 (${failedItems.length})`;
+  } else {
+    submitBtnEl.textContent = `导入 ${actionable} 个文件`;
+  }
+}
+
+function setTargetMode(mode) {
+  if (state.busy) return;
+  const isPerFile = mode === 'per-file';
+  state.targetMode = isPerFile ? 'per-file' : 'single';
+  closeActiveRowPicker();
+  modeSingleBtnEl.classList.toggle('active', !isPerFile);
+  modePerFileBtnEl.classList.toggle('active', isPerFile);
+  modeSingleBtnEl.setAttribute('aria-selected', String(!isPerFile));
+  modePerFileBtnEl.setAttribute('aria-selected', String(isPerFile));
+  globalComboSlotEl.classList.toggle('hidden', isPerFile);
+  perFileHintEl.classList.toggle('hidden', !isPerFile);
+  renderQueue();
+  updateSubmitState();
+}
+
+function renderStatusLabel(status) {
+  if (status === 'uploading') return '上传中…';
+  if (status === 'success') return '已导入';
+  if (status === 'error') return '失败';
+  return '待导入';
+}
+
+function mountRowPicker(item, containerEl) {
+  const picker = globalThis.__GNC_NOTEBOOK_COMBOBOX__.createNotebookCombobox({
+    onChange(sel) {
+      if (sel.mode === 'existing' && sel.notebookId) {
+        item.targetOverride = {
+          kind: 'existing',
+          notebookId: sel.notebookId,
+          notebookTitle: sel.notebookTitle || sel.notebookId,
+        };
+        item.resolvedNotebookId = '';
+        item.resolvedNotebookTitle = '';
+      } else if (sel.mode === 'new') {
+        item.targetOverride = null;
+        if (sel.newNotebookTitle) item.customNewTitle = sel.newNotebookTitle;
+        item.resolvedNotebookId = '';
+        item.resolvedNotebookTitle = '';
+      }
+      closeActiveRowPicker();
+      renderQueue();
+    },
+  });
+  picker.setDefaultNewTitle(item.customNewTitle || item.stem);
+  picker.setNotebooks(state.notebooks, {
+    lastNotebookId: state.settings?.lastNotebookId || '',
+    loading: state.notebooksLoading,
+  });
+  if (item.targetOverride?.kind === 'existing' && item.targetOverride.notebookId) {
+    picker.setSelection({
+      mode: 'existing',
+      notebookId: item.targetOverride.notebookId,
+    });
+  }
+  state.activeRowPicker = picker;
+  containerEl.appendChild(picker.el);
+}
+
+function renderQueue() {
+  clearEl(queueListEl);
+  const canPickExisting = state.notebooks.length > 0;
+
+  for (const item of state.items) {
+    const li = document.createElement('li');
+    li.className = 'file-row';
+    li.dataset.itemId = String(item.id);
+
+    const head = document.createElement('div');
+    head.className = 'file-row-head';
+
+    const info = document.createElement('div');
+    info.className = 'file-row-info';
+    const nameEl = document.createElement('span');
+    nameEl.className = 'file-row-name';
+    nameEl.textContent = item.filename;
+    nameEl.title = item.filename;
+    const sizeEl = document.createElement('span');
+    sizeEl.className = 'file-row-size';
+    sizeEl.textContent = formatFileSize(item.size);
+    info.appendChild(nameEl);
+    info.appendChild(sizeEl);
+
+    const statusEl = document.createElement('span');
+    statusEl.className = `file-row-status ${item.status}`;
+    statusEl.textContent = renderStatusLabel(item.status);
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'file-row-remove';
+    removeBtn.setAttribute('aria-label', `移除 ${item.filename}`);
+    removeBtn.textContent = '×';
+    removeBtn.disabled = state.busy;
+    removeBtn.addEventListener('click', () => {
+      if (state.activePickerItemId === item.id) closeActiveRowPicker();
+      state.items = state.items.filter((x) => x.id !== item.id);
+      renderQueue();
+      updateSubmitState();
+    });
+
+    head.appendChild(info);
+    head.appendChild(statusEl);
+    head.appendChild(removeBtn);
+    li.appendChild(head);
+
+    if (state.targetMode === 'per-file' && item.status !== 'success') {
+      const targetRow = document.createElement('div');
+      targetRow.className = 'file-row-target';
+      const locked = state.busy;
+
+      if (item.targetOverride?.kind === 'existing' && item.targetOverride.notebookId) {
+        const pill = document.createElement('span');
+        pill.className = 'file-row-existing-pill';
+        const title = item.targetOverride.notebookTitle || item.targetOverride.notebookId;
+        pill.textContent = `→ 📓 ${title}`;
+        pill.title = title;
+        targetRow.appendChild(pill);
+
+        if (canPickExisting) {
+          const changeBtn = createBtnAction('改选', () => {
+            if (state.activePickerItemId === item.id) {
+              closeActiveRowPicker();
+            } else {
+              state.activePickerItemId = item.id;
+            }
+            renderQueue();
+          });
+          changeBtn.classList.add('file-row-action-btn');
+          changeBtn.disabled = locked;
+          targetRow.appendChild(changeBtn);
+        }
+
+        const resetBtn = createBtnAction('恢复新建', () => {
+          item.targetOverride = null;
+          item.resolvedNotebookId = '';
+          item.resolvedNotebookTitle = '';
+          if (state.activePickerItemId === item.id) closeActiveRowPicker();
+          renderQueue();
+        });
+        resetBtn.classList.add('file-row-action-btn');
+        resetBtn.disabled = locked;
+        targetRow.appendChild(resetBtn);
+      } else {
+        const titleInput = document.createElement('input');
+        titleInput.type = 'text';
+        titleInput.className = 'text-input file-row-title-input';
+        titleInput.value = item.customNewTitle;
+        titleInput.placeholder = item.stem;
+        titleInput.disabled = locked || Boolean(item.resolvedNotebookId);
+        titleInput.addEventListener('input', () => {
+          item.customNewTitle = titleInput.value;
+        });
+        targetRow.appendChild(titleInput);
+
+        if (canPickExisting) {
+          const pickBtn = createBtnAction('选已有', () => {
+            if (state.activePickerItemId === item.id) {
+              closeActiveRowPicker();
+            } else {
+              state.activePickerItemId = item.id;
+            }
+            renderQueue();
+          });
+          pickBtn.classList.add('file-row-action-btn');
+          pickBtn.disabled = locked;
+          targetRow.appendChild(pickBtn);
+        }
+      }
+
+      li.appendChild(targetRow);
+
+      if (state.activePickerItemId === item.id && !locked) {
+        const pickerWrap = document.createElement('div');
+        pickerWrap.className = 'file-row-picker-wrap';
+        mountRowPicker(item, pickerWrap);
+        li.appendChild(pickerWrap);
+      }
+    }
+
+    if (item.status === 'error' && item.errorMessage) {
+      const errEl = document.createElement('div');
+      errEl.className = 'file-row-error';
+      errEl.textContent = item.errorMessage;
+      li.appendChild(errEl);
+    }
+
+    queueListEl.appendChild(li);
+  }
+}
+
+function addFiles(fileList) {
+  const skipped = [];
+  let added = 0;
+  for (const file of Array.from(fileList || [])) {
+    const check = validateLocalFile(file);
+    if (!check.ok) {
+      skipped.push(`${check.filename}：${check.reason}`);
+      continue;
+    }
+    const duplicate = state.items.some(
+      (x) =>
+        x.filename === check.filename &&
+        x.size === check.size &&
+        x.lastModified === (file.lastModified || 0)
+    );
+    if (duplicate) continue;
+
+    state.items.push({
+      id: state.nextItemId++,
+      file,
+      filename: check.filename,
+      stem: check.stem,
+      mimeType: check.mimeType,
+      size: check.size,
+      lastModified: file.lastModified || 0,
+      customNewTitle: check.stem,
+      targetOverride: null,
+      resolvedNotebookId: '',
+      resolvedNotebookTitle: '',
+      status: 'pending',
+      errorMessage: '',
+    });
+    added += 1;
+  }
+
+  if (skipped.length > 0) {
+    skipNoticeEl.textContent = `已跳过 ${skipped.length} 个不支持的文件：\n${skipped.join('\n')}`;
+    skipNoticeEl.classList.remove('hidden');
+  } else if (added > 0) {
+    skipNoticeEl.classList.add('hidden');
+  }
+
+  if (added > 0) {
+    if (state.globalTarget.mode === 'new' && !state.globalTarget.newNotebookTitle) {
+      globalCombobox.setDefaultNewTitle(state.items[0].stem);
+    }
+    if (state.items.length === added) {
+      globalCombobox.setDefaultNewTitle(state.items[0].stem);
+    }
+    renderQueue();
+    updateSubmitState();
+  }
+}
+
+async function handleImport() {
+  const batchItems = getActionableItems();
+  if (state.busy || batchItems.length === 0) return;
+
+  const hasPerm = await checkNotebookPermissions();
+  if (!hasPerm) {
+    showStatus('error', 'Firefox 尚未授予站点访问权限，请先点击「授权」后再上传。', [
+      createBtnAction('授权', () => requestNotebookPermissions()),
+    ]);
+    return;
+  }
+
+  closeActiveRowPicker();
+  state.busy = true;
+  renderQueue();
+  updateSubmitState();
+  showStatus('info', `正在导入 ${batchItems.length} 个文件...`);
+
+  const batchResult = await runLocalFileImportBatch({
+    items: batchItems,
+    targetMode: state.targetMode,
+    globalTarget: {
+      ...state.globalTarget,
+      createdNotebookId: state.singleCreatedNotebookId,
+    },
+    createNotebook: (title) => createNotebookByMode(title, state.settings),
+    uploadFile: async (notebookId, item) => {
+      const buffer = await item.file.arrayBuffer();
+      return uploadFileSourceByMode(notebookId, item.filename, buffer, state.settings, {
+        mimeType: item.mimeType,
+        waitForActive: false,
+      });
+    },
+    onNotebookCreated(created) {
+      if (state.targetMode === 'single') {
+        state.singleCreatedNotebookId = created.id;
+      }
+      prependNotebookLocal(created);
+    },
+    onItemUpdate(id, update) {
+      const target = state.items.find((x) => x.id === id);
+      if (!target) return;
+      target.status = update.status || target.status;
+      if (typeof update.errorMessage === 'string') target.errorMessage = update.errorMessage;
+      else if (update.status === 'uploading' || update.status === 'success') target.errorMessage = '';
+      if (update.resolvedNotebookId) target.resolvedNotebookId = update.resolvedNotebookId;
+      if (update.resolvedNotebookTitle) target.resolvedNotebookTitle = update.resolvedNotebookTitle;
+      renderQueue();
+    },
+  });
+
+  state.busy = false;
+  if (batchResult.createdNotebooks.length > 0 || batchResult.lastNotebookId) {
+    ext.runtime
+      .sendMessage({
+        action: 'RECORD_LOCAL_IMPORT',
+        createdNotebooks: batchResult.createdNotebooks,
+        lastNotebookId: batchResult.lastNotebookId,
+        lastNotebookTitle: batchResult.lastNotebookTitle,
+      })
+      .catch(() => {});
+  }
+  if (state.targetMode === 'single' && state.singleCreatedNotebookId && batchResult.failedCount === 0) {
+    globalCombobox.setSelection({ mode: 'existing', notebookId: state.singleCreatedNotebookId });
+    state.singleCreatedNotebookId = '';
+  }
+  syncGlobalCombobox();
+  renderQueue();
+  updateSubmitState();
+
+  if (batchResult.succeeded > 0 && batchResult.failedCount === 0) {
+    const actions = batchResult.lastNotebookUrl ? [createLinkAction(batchResult.lastNotebookUrl)] : [];
+    const suffix =
+      state.targetMode === 'per-file' && batchResult.createdNotebooks.length > 0
+        ? `（新建 ${batchResult.createdNotebooks.length} 个笔记本）`
+        : '';
+    showStatus('success', `已导入 ${batchResult.succeeded} 个文件${suffix}，后台解析中`, actions);
+  } else if (batchResult.succeeded > 0) {
+    const actions = batchResult.lastNotebookUrl ? [createLinkAction(batchResult.lastNotebookUrl)] : [];
+    actions.push(createBtnAction('重试失败项', handleImport));
+    showStatus(
+      'warn',
+      `已导入 ${batchResult.succeeded}/${batchResult.total} 个文件，失败 ${batchResult.failedCount} 个`,
+      actions
+    );
+  } else {
+    showStatus(
+      'error',
+      batchResult.lastError?.errorMessage || '导入失败',
+      buildErrorActions(batchResult.lastError, handleImport)
+    );
+  }
+}
+
+async function init() {
+  state.settings = await getSettings();
+  syncHeader();
+
+  const hint = new URLSearchParams(window.location.search).get('hint') || '';
+  if (hint.trim()) {
+    hintTextEl.textContent = `当前打开的本地文件：${hint.trim()} — 请将其拖入下方区域或点击选择。`;
+    hintBannerEl.classList.remove('hidden');
+  }
+
+  globalCombobox.setSelection({
+    mode: 'existing',
+    notebookId: state.settings.lastNotebookId || '',
+  });
+  await checkNotebookPermissions();
+  await loadNotebooks(false);
+  updateSubmitState();
+
+  grantPermBtnEl.addEventListener('click', requestNotebookPermissions);
+  refreshBtnEl.addEventListener('click', () => {
+    hideStatus();
+    loadNotebooks(true);
+  });
+  modeSingleBtnEl.addEventListener('click', () => setTargetMode('single'));
+  modePerFileBtnEl.addEventListener('click', () => setTargetMode('per-file'));
+  submitBtnEl.addEventListener('click', handleImport);
+  clearBtnEl.addEventListener('click', () => {
+    if (state.busy) return;
+    closeActiveRowPicker();
+    state.items = [];
+    state.singleCreatedNotebookId = '';
+    skipNoticeEl.classList.add('hidden');
+    hideStatus();
+    renderQueue();
+    updateSubmitState();
+  });
+
+  dropzoneEl.addEventListener('click', (e) => {
+    if (e.target !== fileInputEl) fileInputEl.click();
+  });
+  dropzoneEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      fileInputEl.click();
+    }
+  });
+  dropzoneEl.addEventListener('dragenter', (e) => {
+    e.preventDefault();
+    dropzoneEl.classList.add('is-dragover');
+  });
+  dropzoneEl.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    dropzoneEl.classList.add('is-dragover');
+  });
+  dropzoneEl.addEventListener('dragleave', (e) => {
+    if (!dropzoneEl.contains(e.relatedTarget)) {
+      dropzoneEl.classList.remove('is-dragover');
+    }
+  });
+  dropzoneEl.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropzoneEl.classList.remove('is-dragover');
+    if (e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files);
+  });
+  fileInputEl.addEventListener('change', () => {
+    if (fileInputEl.files?.length) addFiles(fileInputEl.files);
+    fileInputEl.value = '';
+  });
+}
+
+init();

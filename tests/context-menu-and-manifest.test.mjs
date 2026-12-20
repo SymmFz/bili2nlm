@@ -38,6 +38,30 @@ test('resolveContextMenuRoute handles quick, first-time quick fallback, and pick
   );
 
   assert.equal(resolveContextMenuRoute({ menuItemId: 'unknown', lastNotebookId: 'nb-1' }), null);
+
+  assert.deepEqual(
+    resolveContextMenuRoute({
+      menuItemId: CONTEXT_MENU_IDS.LOCAL_FILE_IMPORT,
+      lastNotebookId: '',
+    }),
+    { mode: 'file_importer', sourceType: 'local_file_import', fallbackToPicker: false }
+  );
+
+  assert.deepEqual(
+    resolveContextMenuRoute({
+      menuItemId: CONTEXT_MENU_IDS.LOCAL_FILE_SELECTION,
+      lastNotebookId: 'nb-1',
+    }),
+    { mode: 'quick', sourceType: 'local_selection', fallbackToPicker: false }
+  );
+
+  assert.deepEqual(
+    resolveContextMenuRoute({
+      menuItemId: CONTEXT_MENU_IDS.LOCAL_FILE_SELECTION,
+      lastNotebookId: '',
+    }),
+    { mode: 'picker', sourceType: 'local_selection', fallbackToPicker: true }
+  );
 });
 
 test('buildContextMenuSpecs builds dynamic notebook labels and truncates long titles', () => {
@@ -45,14 +69,23 @@ test('buildContextMenuSpecs builds dynamic notebook labels and truncates long ti
   const quickPageNoHist = noHistory.find((m) => m.id === CONTEXT_MENU_IDS.QUICK_PAGE_URL);
   assert.equal(quickPageNoHist.title, '导入网页链接…');
 
+  const localRoot = noHistory.find((m) => m.id === CONTEXT_MENU_IDS.LOCAL_ROOT);
+  assert.deepEqual(localRoot.documentUrlPatterns, ['file:///*']);
+  const localImport = noHistory.find((m) => m.id === CONTEXT_MENU_IDS.LOCAL_FILE_IMPORT);
+  assert.equal(localImport.parentId, CONTEXT_MENU_IDS.LOCAL_ROOT);
+  const localSelNoHist = noHistory.find((m) => m.id === CONTEXT_MENU_IDS.LOCAL_FILE_SELECTION);
+  assert.equal(localSelNoHist.title, '导入选中文本…');
+
   const longTitle = '这是一个非常非常长的笔记本标题用来测试截断效果';
   const withHistory = buildContextMenuSpecs(longTitle);
   const quickPage = withHistory.find((m) => m.id === CONTEXT_MENU_IDS.QUICK_PAGE_URL);
   const quickSel = withHistory.find((m) => m.id === CONTEXT_MENU_IDS.QUICK_SELECTION);
   const quickLink = withHistory.find((m) => m.id === CONTEXT_MENU_IDS.QUICK_LINK);
+  const localSel = withHistory.find((m) => m.id === CONTEXT_MENU_IDS.LOCAL_FILE_SELECTION);
   assert.ok(quickPage.title.includes('→「') && quickPage.title.includes('…'));
   assert.ok(quickSel.title.includes('→「'));
   assert.ok(quickLink.title.includes('→「'));
+  assert.ok(localSel.title.includes('→「'));
 });
 
 test('manifest enforces Gemini Notebook Clipper branding, minimal permissions, and gecko id', () => {

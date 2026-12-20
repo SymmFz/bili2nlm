@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>导入本地文件 — Gemini Notebook Clipper</title>
+    <link rel="stylesheet" href="../popup/popup.css" />
+    <link rel="stylesheet" href="files.css" />
+  </head>
+  <body class="files-body">
+    <main class="files-container">
+      <header class="top-bar files-top-bar">
+        <div class="brand-wrap">
+          <img src="../icons/icon-48.png" alt="Gemini Notebook Clipper" class="logo" />
+          <div class="brand-text">
+            <h1 class="title">导入本地文件</h1>
+          </div>
+        </div>
+        <div class="files-header-right">
+          <span id="files-engine-badge" class="engine-badge">账号 #0</span>
+          <a id="files-open-nlm-link" class="nlm-link" href="https://notebook.google.com/" target="_blank" rel="noopener noreferrer">
+            打开 ↗
+          </a>
+        </div>
+      </header>
+
+      <section id="files-permission-banner" class="permission-banner hidden">
+        <p class="perm-text">需要网站访问权限以正常上传文件</p>
+        <button id="files-grant-perm-btn" type="button" class="perm-btn">授权</button>
+      </section>
+
+      <section id="files-hint-banner" class="files-hint hidden">
+        <span id="files-hint-text"></span>
+      </section>
+
+      <section class="card">
+        <div id="files-dropzone" class="files-dropzone" role="button" tabindex="0" aria-label="选择或拖拽本地文件">
+          <div class="files-drop-title">点击选择或将文件拖拽至此处</div>
+          <div class="files-drop-desc">支持 PDF、DOCX、PPTX、TXT、MD、CSV、EPUB、音频与图片（单文件 ≤ 200 MiB）</div>
+          <input id="file-input" type="file" class="files-input-hidden" multiple />
+        </div>
+        <div id="files-skip-notice" class="files-skip-notice hidden"></div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <span class="label-title">目标笔记本</span>
+          <button id="files-refresh-btn" type="button" class="mini-icon-btn" title="刷新笔记本列表">↻</button>
+        </div>
+        <div class="segmented-row" role="tablist" aria-label="导入目标模式">
+          <button id="target-mode-single" type="button" class="seg-btn active" role="tab" aria-selected="true">导入同一笔记本</button>
+          <button id="target-mode-per-file" type="button" class="seg-btn" role="tab" aria-selected="false">每文件新建笔记本</button>
+        </div>
+        <div id="global-combobox-slot"></div>
+        <p id="per-file-hint" class="label-desc files-mode-hint hidden">
+          默认按文件名（去扩展名）各自新建，同名项自动合并为一个笔记本；也可在单行点「选已有」改入已有笔记本。
+        </p>
+      </section>
+
+      <section id="files-queue-card" class="card hidden">
+        <div class="section-head">
+          <span id="files-queue-title" class="label-title">已选 0 个文件</span>
+          <button id="files-clear-btn" type="button" class="btn-mini">清空</button>
+        </div>
+        <ul id="files-queue-list" class="files-queue-list"></ul>
+        <button id="files-submit-btn" type="button" class="clip-primary-btn">导入 0 个文件</button>
+        <div id="files-status-box" class="clip-status hidden">
+          <span id="files-status-text"></span>
+          <div id="files-status-actions" class="clip-status-actions"></div>
+        </div>
+      </section>
+    </main>
+
+    <script src="../ui/notebook-combobox.js"></script>
+    <script type="module" src="files.js"></script>
+  </body>
+</html>

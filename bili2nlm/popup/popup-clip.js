@@ -4,6 +4,8 @@
  * - 支持 URL / 网页正文（Markdown）切换并记住上次选择
  * - 支持已有/新建笔记本导入、手动粘贴文本与批量 URL 导入
  */
+import { openLocalFileImporter } from '../utils/context-menus.js';
+import { parseLocalFileUrl } from '../utils/local-files.js';
 import { getNotebookHomeUrlForSettings } from '../utils/notebook-provider.js';
 import { getAccountEmailMap } from '../utils/storage.js';
 import { classifyUrl, parseBatchUrls } from '../utils/web-clipper.js';
@@ -29,6 +31,7 @@ export function initClipTab({
   const refreshBtn = document.getElementById('clip-refresh-btn');
   const comboboxSlotEl = document.getElementById('clip-notebook-combobox-slot');
   const submitBtn = document.getElementById('clip-submit-btn');
+  const localFilesBtn = document.getElementById('clip-local-files-btn');
 
   const statusBoxEl = document.getElementById('clip-status-box');
   const statusIconEl = document.getElementById('clip-status-icon');
@@ -52,6 +55,7 @@ export function initClipTab({
     pageKind: 'unsupported',
     pageTitle: '',
     pageUrl: '',
+    localFileHint: '',
     webClipMode: 'url',
     targetMode: 'existing',
     notebooks: [],
@@ -193,12 +197,18 @@ export function initClipTab({
 
   function renderWebMode() {
     const isWeb = state.pageKind === 'web';
+    const isLocalFile = state.pageKind === 'local_file';
     webModeRowEl.classList.toggle('hidden', !isWeb);
     modeUrlBtn.classList.toggle('active', state.webClipMode === 'url');
     modeArticleBtn.classList.toggle('active', state.webClipMode === 'article');
     submitBtn.classList.toggle('hidden', state.pageKind === 'unsupported');
+    if (localFilesBtn) {
+      localFilesBtn.classList.toggle('hidden', isLocalFile);
+    }
     const actionPrefix = state.targetMode === 'new' ? '新建并导入' : '导入';
-    if (state.pageKind === 'youtube') {
+    if (isLocalFile) {
+      submitBtn.textContent = '选择本地文件导入';
+    } else if (state.pageKind === 'youtube') {
       submitBtn.textContent = state.busy ? '导入中...' : `${actionPrefix} YouTube 视频`;
     } else if (state.pageKind === 'bilibili') {
       submitBtn.textContent = state.busy ? '导入中...' : `${actionPrefix} B 站视频`;
@@ -228,7 +238,11 @@ export function initClipTab({
 
   function updateSubmitDisabled() {
     const canPickTarget = state.targetMode === 'new' || Boolean(state.selectedNotebookId);
-    submitBtn.disabled = state.busy || state.pageKind === 'unsupported' || !canPickTarget;
+    const isLocalFile = state.pageKind === 'local_file';
+    submitBtn.disabled = isLocalFile
+      ? state.busy
+      : state.busy || state.pageKind === 'unsupported' || !canPickTarget;
+    if (localFilesBtn) localFilesBtn.disabled = state.busy;
     manualTextSubmitBtn.disabled = state.busy || !canPickTarget;
     manualBatchSubmitBtn.disabled = state.busy || !canPickTarget;
   }
@@ -406,13 +420,19 @@ export function initClipTab({
     }
 
     const classified = classifyUrl(state.pageUrl);
-    state.pageKind = classified.kind;
-    pageTitleEl.textContent = state.pageTitle;
-    pageUrlEl.textContent = state.pageUrl || '仅支持 http/https 网页';
-    combobox.setDefaultNewTitle(state.pageTitle);
+    const localFile = classified.kind === 'unsupported' ? parseLocalFileUrl(state.pageUrl) : null;
+    state.localFileHint = localFile?.filename || '';
+    state.pageKind = localFile ? 'local_file' : classified.kind;
+    pageTitleEl.textContent = localFile ? localFile.filename : state.pageTitle;
+    pageUrlEl.textContent = localFile
+      ? '受 Firefox 安全限制，请在新标签页选择或拖入上传'
+      : state.pageUrl || '仅支持 http/https 网页';
+    combobox.setDefaultNewTitle(localFile ? localFile.stem : state.pageTitle);
 
     pageBadgeEl.className = 'page-badge';
-    if (state.pageKind === 'youtube') {
+    if (state.pageKind === 'local_file') {
+      pageBadgeEl.textContent = '本地文件';
+    } else if (state.pageKind === 'youtube') {
       pageBadgeEl.textContent = 'YouTube';
     } else if (state.pageKind === 'bilibili') {
       pageBadgeEl.textContent = 'B 站';
@@ -427,7 +447,16 @@ export function initClipTab({
     updateSubmitDisabled();
   }
 
+  async function launchLocalFileImporter() {
+    await openLocalFileImporter(ext, { hintFilename: state.localFileHint || '' });
+    window.close();
+  }
+
   async function handleCurrentPageImport() {
+    if (state.pageKind === 'local_file') {
+      await launchLocalFileImporter();
+      return;
+    }
     if (state.pageKind === 'unsupported' || state.busy) return;
     state.busy = true;
     renderWebMode();
@@ -542,6 +571,7 @@ export function initClipTab({
     loadNotebooks(true);
   });
   submitBtn.addEventListener('click', handleCurrentPageImport);
+  localFilesBtn?.addEventListener('click', launchLocalFileImporter);
 
   manualTabTextBtn.addEventListener('click', () => {
     manualTabTextBtn.classList.add('active');
