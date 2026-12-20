@@ -71,6 +71,44 @@
     };
   }
 
+  function resolveQuickCreateAction({
+    mode = 'existing',
+    open = false,
+    query = '',
+    notebooks = [],
+    selectedNotebookId = '',
+    lastNotebookId = '',
+    defaultNewTitle = '',
+    newNotebookTitle = '',
+  } = {}) {
+    const rawQuery = String(query || '').trim();
+    const fallbackTitle = String(defaultNewTitle || '').trim() || '新建笔记本';
+    const list = Array.isArray(notebooks) ? notebooks : [];
+
+    if (open && rawQuery) {
+      const kw = rawQuery.toLowerCase();
+      const exactNb = list.find((n) => String(n.title || '').trim().toLowerCase() === kw) || null;
+      if (exactNb) {
+        return { action: 'existing', notebook: exactNb };
+      }
+      return { action: 'create', title: rawQuery };
+    }
+
+    if (mode === 'new') {
+      const fallbackNb =
+        (selectedNotebookId && list.find((n) => n.id === selectedNotebookId)) ||
+        (lastNotebookId && list.find((n) => n.id === lastNotebookId)) ||
+        list[0] ||
+        null;
+      if (fallbackNb) {
+        return { action: 'existing', notebook: fallbackNb };
+      }
+      return { action: 'create', title: String(newNotebookTitle || '').trim() || fallbackTitle };
+    }
+
+    return { action: 'create', title: fallbackTitle };
+  }
+
   function appendHighlightedText(container, text, query) {
     const str = String(text || '');
     const kw = String(query || '').trim();
@@ -139,6 +177,9 @@
     const root = document.createElement('div');
     root.className = 'nb-combo';
 
+    const controlRow = document.createElement('div');
+    controlRow.className = 'nb-combo-row';
+
     const control = document.createElement('div');
     control.className = 'nb-combo-control';
 
@@ -166,6 +207,15 @@
     control.appendChild(input);
     control.appendChild(toggleBtn);
 
+    const newBtn = document.createElement('button');
+    newBtn.type = 'button';
+    newBtn.className = 'nb-combo-new-btn';
+    newBtn.setAttribute('aria-pressed', 'false');
+    newBtn.textContent = '+ 新建';
+
+    controlRow.appendChild(control);
+    controlRow.appendChild(newBtn);
+
     const dropdown = document.createElement('div');
     dropdown.className = 'nb-combo-dropdown hidden';
 
@@ -178,7 +228,7 @@
 
     dropdown.appendChild(listEl);
     dropdown.appendChild(footerEl);
-    root.appendChild(control);
+    root.appendChild(controlRow);
     root.appendChild(dropdown);
 
     function getSelectedNotebook() {
@@ -198,7 +248,33 @@
       };
     }
 
+    function syncNewButton() {
+      const isNewMode = state.mode === 'new';
+      const hasQuery = Boolean(state.open && String(state.query || '').trim());
+      const next = resolveQuickCreateAction({
+        mode: state.mode,
+        open: state.open,
+        query: state.query,
+        notebooks: state.notebooks,
+        selectedNotebookId: state.selectedNotebookId,
+        lastNotebookId: state.lastNotebookId,
+        defaultNewTitle: state.defaultNewTitle,
+        newNotebookTitle: state.newNotebookTitle,
+      });
+      newBtn.classList.toggle('is-active', isNewMode);
+      newBtn.setAttribute('aria-pressed', isNewMode ? 'true' : 'false');
+      if (next.action === 'existing') {
+        newBtn.title = hasQuery
+          ? `选择已有「${next.notebook.title}」`
+          : '已选择新建（点击切回已有笔记本）';
+      } else {
+        newBtn.title = isNewMode && !hasQuery ? '新建笔记本' : `新建「${next.title}」`;
+      }
+    }
+
     function syncControlDisplay() {
+      syncNewButton();
+
       if (state.open) {
         chip.classList.add('hidden');
         control.classList.remove('has-chip');
@@ -206,12 +282,6 @@
         return;
       }
       input.value = '';
-      if (state.loading) {
-        chip.classList.add('hidden');
-        control.classList.remove('has-chip');
-        input.placeholder = '加载中...';
-        return;
-      }
       if (state.mode === 'new') {
         const title = state.newNotebookTitle || state.defaultNewTitle || '新建笔记本';
         chip.className = 'nb-combo-chip is-new';
@@ -219,6 +289,10 @@
         chip.title = `新建笔记本：${title}`;
         control.classList.add('has-chip');
         input.placeholder = '';
+      } else if (state.loading) {
+        chip.classList.add('hidden');
+        control.classList.remove('has-chip');
+        input.placeholder = '加载中...';
       } else {
         const nb = getSelectedNotebook();
         if (nb) {
@@ -243,7 +317,11 @@
       state.mode = 'existing';
       state.selectedNotebookId = nb.id;
       state.query = '';
-      closeDropdown();
+      if (state.open) {
+        closeDropdown();
+      } else {
+        syncControlDisplay();
+      }
       onChange?.(getSelection());
     }
 
@@ -251,7 +329,11 @@
       state.mode = 'new';
       state.newNotebookTitle = String(title || '').trim() || state.defaultNewTitle || '新建笔记本';
       state.query = '';
-      closeDropdown();
+      if (state.open) {
+        closeDropdown();
+      } else {
+        syncControlDisplay();
+      }
       onChange?.(getSelection());
     }
 
@@ -403,6 +485,7 @@
       if (!state.open) openDropdown();
       state.query = input.value;
       state.activeIndex = 0;
+      syncNewButton();
       renderDropdown();
     });
     input.addEventListener('keydown', (e) => {
@@ -470,6 +553,28 @@
         openDropdown();
       }
     });
+    newBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+    });
+    newBtn.addEventListener('click', () => {
+      const next = resolveQuickCreateAction({
+        mode: state.mode,
+        open: state.open,
+        query: state.query,
+        notebooks: state.notebooks,
+        selectedNotebookId: state.selectedNotebookId,
+        lastNotebookId: state.lastNotebookId,
+        defaultNewTitle: state.defaultNewTitle,
+        newNotebookTitle: state.newNotebookTitle,
+      });
+      if (next.action === 'existing') {
+        commitExisting(next.notebook);
+      } else {
+        commitCreate(next.title);
+      }
+    });
+
+    syncControlDisplay();
 
     return {
       el: root,
@@ -511,6 +616,7 @@
 
   globalThis.__GNC_NOTEBOOK_COMBOBOX__ = {
     computeComboboxViewModel,
+    resolveQuickCreateAction,
     createNotebookCombobox,
   };
 })();

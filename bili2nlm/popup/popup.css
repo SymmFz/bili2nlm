@@ -255,13 +255,26 @@ body {
 .text-input.mono, .textarea.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11px; }
 
 .nb-combo { display: flex; flex-direction: column; gap: 4px; position: relative; }
+.nb-combo-row { display: flex; align-items: center; gap: 6px; }
 .nb-combo-control {
+  flex: 1; min-width: 0;
   display: flex; align-items: center; gap: 6px;
   height: 34px; padding: 0 6px 0 9px;
   border: 1px solid var(--popup-input-border); border-radius: 7px;
   background: var(--popup-input-bg); cursor: text;
 }
 .nb-combo-control:focus-within, .nb-combo-control.is-open { border-color: #4285f4; }
+.nb-combo-new-btn {
+  flex-shrink: 0; height: 34px; padding: 0 10px;
+  border: 1px solid var(--popup-input-border); border-radius: 7px;
+  background: var(--popup-input-bg); color: var(--popup-link);
+  font-size: 12px; font-weight: 600; font-family: inherit;
+  white-space: nowrap; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.nb-combo-new-btn:hover { background: rgba(66, 133, 244, 0.1); border-color: rgba(66, 133, 244, 0.45); }
+.nb-combo-new-btn.is-active { background: rgba(66, 133, 244, 0.16); border-color: var(--popup-link); }
+.nb-combo-new-btn:focus-visible { outline: none; border-color: #4285f4; box-shadow: 0 0 0 2px rgba(66, 133, 244, 0.18); }
 .nb-combo-icon { flex-shrink: 0; color: var(--popup-muted); }
 .nb-combo-chip {
   flex-shrink: 0; max-width: 68%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
