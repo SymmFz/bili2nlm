@@ -82,13 +82,18 @@
   } = {}) {
     const rawQuery = String(query || '').trim();
     const fallbackTitle = String(defaultNewTitle || '').trim() || '新建笔记本';
+    const list = Array.isArray(notebooks) ? notebooks : [];
 
     if (open && rawQuery) {
+      const kw = rawQuery.toLowerCase();
+      const exactNb = list.find((n) => String(n.title || '').trim().toLowerCase() === kw) || null;
+      if (exactNb) {
+        return { action: 'existing', notebook: exactNb };
+      }
       return { action: 'create', title: rawQuery };
     }
 
     if (mode === 'new') {
-      const list = Array.isArray(notebooks) ? notebooks : [];
       const fallbackNb =
         (selectedNotebookId && list.find((n) => n.id === selectedNotebookId)) ||
         (lastNotebookId && list.find((n) => n.id === lastNotebookId)) ||
@@ -241,15 +246,31 @@
       };
     }
 
-    function syncControlDisplay() {
+    function syncNewButton() {
       const isNewMode = state.mode === 'new';
+      const hasQuery = Boolean(state.open && String(state.query || '').trim());
+      const next = resolveQuickCreateAction({
+        mode: state.mode,
+        open: state.open,
+        query: state.query,
+        notebooks: state.notebooks,
+        selectedNotebookId: state.selectedNotebookId,
+        lastNotebookId: state.lastNotebookId,
+        defaultNewTitle: state.defaultNewTitle,
+      });
       newBtn.classList.toggle('is-active', isNewMode);
       newBtn.setAttribute('aria-pressed', isNewMode ? 'true' : 'false');
-      newBtn.title = isNewMode
-        ? state.notebooks.length > 0
-          ? '已选择新建（点击切回已有笔记本）'
-          : '新建笔记本'
-        : `新建「${state.defaultNewTitle || '新建笔记本'}」`;
+      if (next.action === 'existing') {
+        newBtn.title = hasQuery
+          ? `选择已有「${next.notebook.title}」`
+          : '已选择新建（点击切回已有笔记本）';
+      } else {
+        newBtn.title = isNewMode && !hasQuery ? '新建笔记本' : `新建「${next.title}」`;
+      }
+    }
+
+    function syncControlDisplay() {
+      syncNewButton();
 
       if (state.open) {
         chip.classList.add('hidden');
@@ -293,7 +314,11 @@
       state.mode = 'existing';
       state.selectedNotebookId = nb.id;
       state.query = '';
-      closeDropdown();
+      if (state.open) {
+        closeDropdown();
+      } else {
+        syncControlDisplay();
+      }
       onChange?.(getSelection());
     }
 
@@ -301,7 +326,11 @@
       state.mode = 'new';
       state.newNotebookTitle = String(title || '').trim() || state.defaultNewTitle || '新建笔记本';
       state.query = '';
-      closeDropdown();
+      if (state.open) {
+        closeDropdown();
+      } else {
+        syncControlDisplay();
+      }
       onChange?.(getSelection());
     }
 
@@ -453,6 +482,7 @@
       if (!state.open) openDropdown();
       state.query = input.value;
       state.activeIndex = 0;
+      syncNewButton();
       renderDropdown();
     });
     input.addEventListener('keydown', (e) => {

@@ -164,3 +164,17 @@ test('quick create in new mode with no existing notebooks stays in create mode',
     { action: 'create', title: '默认标题' }
   );
 });
+
+test('quick create while dropdown is open with exact-match query selects existing notebook', () => {
+  assert.deepEqual(
+    resolveQuickCreateAction({
+      mode: 'new',
+      open: true,
+      query: '  claude docs ',
+      notebooks: SAMPLE_NOTEBOOKS,
+      selectedNotebookId: 'nb-1',
+      defaultNewTitle: '默认标题',
+    }),
+    { action: 'existing', notebook: SAMPLE_NOTEBOOKS[3] }
+  );
+});
