@@ -305,10 +305,19 @@ async function handleMessage(message, sender = null) {
 
     case 'RECORD_LOCAL_IMPORT': {
       const { settings, accountIndex } = await prepareContext(message);
-      const cacheKey = buildNotebookCacheKey(settings, accountIndex);
+      const currentKey = buildNotebookCacheKey(settings, accountIndex);
+      const originKey =
+        message.apiMode === 'official' || message.apiMode === 'legacy'
+          ? buildNotebookCacheKey(
+              { apiMode: message.apiMode, gcpProjectId: message.gcpProjectId },
+              message.originAccountIndex
+            )
+          : currentKey;
       const createdList = Array.isArray(message.createdNotebooks) ? message.createdNotebooks : [];
-      for (const nb of createdList) notebookListCache.prependNotebook(cacheKey, nb);
-      await recordLastNotebook(message.lastNotebookId, message.lastNotebookTitle);
+      for (const nb of createdList) notebookListCache.prependNotebook(originKey, nb);
+      if (originKey === currentKey) {
+        await recordLastNotebook(message.lastNotebookId, message.lastNotebookTitle);
+      }
       return { ok: true };
     }
 

@@ -6,6 +6,8 @@ import {
   buildContextMenuSpecs,
   dispatchToTabClipper,
   extractPageFromTab,
+  handleContextMenuClick,
+  openLocalFileImporter,
 } from '../bili2nlm/utils/context-menus.js';
 import {
   CONTEXT_MENU_IDS,
@@ -154,4 +156,77 @@ test('dispatchToTabClipper injects Defuddle before page-extractor and page-clipp
     'ui/page-extractor.js',
     'ui/page-clipper.js',
   ]);
+});
+
+test('openLocalFileImporter focuses existing importer tab without reloading URL and sends hint message', async () => {
+  const baseUrl = 'moz-extension://id/files/files.html';
+  let updateArgs = null;
+  let sentMsg = null;
+  let created = false;
+  const fakeExt = {
+    runtime: { getURL: () => baseUrl },
+    tabs: {
+      async query() {
+        return [{ id: 7, windowId: 3, url: `${baseUrl}?hint=old.pdf` }];
+      },
+      async update(id, props) {
+        updateArgs = { id, props };
+      },
+      async sendMessage(id, msg) {
+        sentMsg = { id, msg };
+      },
+      async create() {
+        created = true;
+      },
+    },
+    windows: {
+      async update() {},
+    },
+  };
+
+  await openLocalFileImporter(fakeExt, { hintFilename: 'new.pdf' });
+  assert.equal(created, false);
+  assert.deepEqual(updateArgs, { id: 7, props: { active: true } });
+  assert.deepEqual(sentMsg, {
+    id: 7,
+    msg: { type: 'GNC_LOCAL_FILE_HINT', hintFilename: 'new.pdf' },
+  });
+});
+
+test('handleContextMenuClick persists pending selection when local_selection has no lastNotebookId', async () => {
+  let saved = null;
+  let popupOpened = false;
+  const fakeExt = {
+    storage: {
+      local: {
+        async set(obj) {
+          saved = obj;
+        },
+      },
+    },
+    action: {
+      async openPopup() {
+        popupOpened = true;
+      },
+    },
+  };
+
+  await handleContextMenuClick(
+    fakeExt,
+    {
+      menuItemId: CONTEXT_MENU_IDS.LOCAL_FILE_SELECTION,
+      pageUrl: 'file:///tmp/demo%20paper.pdf',
+      selectionText: 'Key quote from PDF',
+    },
+    { id: 12, title: 'demo paper.pdf' },
+    {
+      getSettings: async () => ({ lastNotebookId: '', lastNotebookTitle: '' }),
+      importUrl: async () => ({ ok: true }),
+      importClippedText: async () => ({ ok: true }),
+    }
+  );
+
+  assert.equal(popupOpened, true);
+  assert.equal(saved?.gnc_pending_selection?.title, 'demo paper.pdf');
+  assert.equal(saved?.gnc_pending_selection?.selectionText, 'Key quote from PDF');
 });

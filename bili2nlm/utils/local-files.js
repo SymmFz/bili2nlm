@@ -81,7 +81,7 @@ export function extractFilenameStem(filename) {
  * @param {string} [fallbackExt]
  * @returns {string}
  */
-export function sanitizeUploadFilename(rawName, fallbackExt = '') {
+export function sanitizeUploadFilename(rawName, fallbackExt = '', maxLength = 120) {
   const cleaned = String(rawName || '')
     .replace(/[\\/:*?"<>|]/g, '_')
     .replace(/\s+/g, ' ')
@@ -97,13 +97,13 @@ export function sanitizeUploadFilename(rawName, fallbackExt = '') {
       ? `${base}${normalizedFallback}`
       : base;
 
-  if (withExt.length <= 120) return withExt;
+  if (withExt.length <= maxLength) return withExt;
   if (fullExt && fullExt.length < 20) {
-    const stemMax = 120 - fullExt.length;
+    const stemMax = maxLength - fullExt.length;
     const stem = withExt.slice(0, withExt.length - fullExt.length).slice(0, stemMax).trim();
     return `${stem || 'file'}${fullExt}`;
   }
-  return withExt.slice(0, 120);
+  return withExt.slice(0, maxLength);
 }
 
 /**
@@ -137,7 +137,7 @@ export function validateLocalFile(file) {
   const size = Number(file?.size ?? 0);
 
   let ext = getFileExtension(rawName);
-  let spec = ext ? LOCAL_FILE_TYPES[ext] : null;
+  let spec = ext && Object.hasOwn(LOCAL_FILE_TYPES, ext) ? LOCAL_FILE_TYPES[ext] : null;
   if (!ext && file?.type) {
     const normalizedMime = String(file.type).split(';')[0].trim().toLowerCase();
     const mappedExt = MIME_TO_EXT.get(normalizedMime);
@@ -381,6 +381,20 @@ export async function runLocalFileImportBatch({
   }
 
   // per-file 模式（支持单行覆盖已有笔记本、同名标题去重复用及重试复用已建笔记本）
+  for (const item of items) {
+    if (item.resolvedNotebookId && item.targetOverride?.kind !== 'existing') {
+      const title = String(item.customNewTitle || '').trim() || item.stem || '本地文件';
+      const key = normalizeNotebookTitleKey(title);
+      if (key && !createdByTitleKey.has(key)) {
+        createdByTitleKey.set(key, {
+          id: item.resolvedNotebookId,
+          title: item.resolvedNotebookTitle || title,
+          url: '',
+        });
+      }
+    }
+  }
+
   for (const item of items) {
     let targetId = '';
     let targetTitle = '';

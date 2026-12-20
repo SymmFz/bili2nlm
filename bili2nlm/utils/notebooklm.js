@@ -633,7 +633,7 @@ export async function uploadFileSource(
   notebookId,
   sourceFilename,
   fileBuffer,
-  { mimeType = 'application/octet-stream', accountIndex = 0, fetchFn = fetch } = {}
+  { mimeType = 'application/octet-stream', accountIndex = 0, fetchFn = fetch, maxFilenameLength = 120 } = {}
 ) {
   const idx = normalizeAccountIndex(accountIndex);
   if (!notebookId) throw new NotebookLMError('RPC_ERROR', '缺少目标笔记本 ID');
@@ -647,7 +647,7 @@ export async function uploadFileSource(
       `文件超过单文件 200 MiB 上限（当前 ${(byteLength / 1024 / 1024).toFixed(1)} MB）`
     );
   }
-  const filename = sanitizeUploadFilename(sourceFilename);
+  const filename = sanitizeUploadFilename(sourceFilename, '', maxFilenameLength);
   const { data: regData, tokens } = await callRpc(
     RPC_IDS.ADD_SOURCE_FILE,
     buildRegisterFileSourceParams(filename, notebookId),
@@ -722,5 +722,6 @@ export async function uploadAudioSource(notebookId, sourceTitle, audioBuffer, op
     mimeType,
     accountIndex: options.accountIndex,
     fetchFn: options.fetchFn,
+    maxFilenameLength: 124,
   });
 }

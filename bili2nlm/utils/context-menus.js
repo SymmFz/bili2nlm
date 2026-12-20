@@ -42,12 +42,17 @@ export async function openLocalFileImporter(ext, { hintFilename = '' } = {}) {
     const existingTabs = (await ext?.tabs?.query?.({ url: `${baseUrl}*` })) || [];
     const existing = existingTabs.find((t) => typeof t?.id === 'number');
     if (existing) {
-      await ext.tabs.update(existing.id, {
-        active: true,
-        ...(cleanHint ? { url: targetUrl } : {}),
-      });
+      await ext.tabs.update(existing.id, { active: true });
       if (typeof existing.windowId === 'number') {
         await ext.windows?.update?.(existing.windowId, { focused: true }).catch(() => {});
+      }
+      if (cleanHint) {
+        Promise.resolve(
+          ext.tabs?.sendMessage?.(existing.id, {
+            type: 'GNC_LOCAL_FILE_HINT',
+            hintFilename: cleanHint,
+          })
+        ).catch(() => {});
       }
       return existing;
     }
@@ -260,23 +265,34 @@ export async function handleContextMenuClick(ext, info, tab, { getSettings, impo
 
   if (route.sourceType === 'local_selection') {
     const localFile = parseLocalFileUrl(pageUrl);
+    const title = localFile?.filename || pageTitle || '本地文件摘录';
+    const selectionText = info.selectionText || '';
     if (route.mode === 'picker') {
+      if (ext?.storage?.local) {
+        await ext.storage.local
+          .set({
+            gnc_pending_selection: { title, selectionText, createdAt: Date.now() },
+          })
+          .catch(() => {});
+      }
       try {
         if (ext?.action?.openPopup) {
           await ext.action.openPopup();
           return;
         }
       } catch {
-        // 回退打开独立导入页
+        // 回退打开扩展弹窗页（Clip Tab）以保留选中文本
       }
-      await openLocalFileImporter(ext, { hintFilename: localFile?.filename || '' });
+      if (ext?.runtime?.openOptionsPage) {
+        await ext.runtime.openOptionsPage().catch(() => {});
+      }
       return;
     }
     try {
       const res = await importClippedText({
-        title: localFile?.filename || pageTitle || '本地文件摘录',
+        title,
         url: '',
-        selectionText: info.selectionText || '',
+        selectionText,
         mode: 'existing',
         notebookId: settings.lastNotebookId,
         notebookTitle: settings.lastNotebookTitle,

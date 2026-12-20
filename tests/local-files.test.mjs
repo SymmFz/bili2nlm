@@ -14,6 +14,7 @@ import { uploadFileSourceByMode } from '../bili2nlm/utils/notebook-provider.js';
 import {
   NotebookLMError,
   clearTokenCache,
+  uploadAudioSource as uploadLegacyAudioSource,
   uploadFileSource as uploadLegacyFileSource,
 } from '../bili2nlm/utils/notebooklm.js';
 import {
@@ -231,7 +232,7 @@ test('runLocalFileImportBatch handles single-target new notebook once and reuses
   assert.deepEqual(uploads, ['nb-new-1:a.pdf', 'nb-new-1:b.pdf']);
 });
 
-test('runLocalFileImportBatch per-file mode dedupes same titles, honors Scheme Y override, caches create failure, and reuses resolvedNotebookId on retry', async () => {
+test('runLocalFileImportBatch per-file mode dedupes same titles, honors per-file existing-notebook override, caches create failure, and reuses resolvedNotebookId on retry', async () => {
   const created = [];
   const uploads = [];
   let seq = 0;
@@ -287,4 +288,63 @@ test('runLocalFileImportBatch per-file mode dedupes same titles, honors Scheme Y
   assert.equal(res2.ok, true);
   assert.deepEqual(retryCreated, []);
   assert.deepEqual(retryUploads, ['nb-1:Beta.pdf']);
+});
+
+test('validateLocalFile rejects inherited Object.prototype keys as extensions', () => {
+  assert.equal(validateLocalFile({ name: 'notes.constructor', size: 100 }).ok, false);
+  assert.equal(validateLocalFile({ name: 'notes.__proto__', size: 100 }).ok, false);
+  assert.equal(validateLocalFile({ name: 'notes.toString', size: 100 }).ok, false);
+});
+
+test('runLocalFileImportBatch seeds createdByTitleKey from resolved non-override items for newly added same-title files', async () => {
+  const created = [];
+  const uploads = [];
+  const items = [
+    {
+      id: 1,
+      filename: 'Research-part1.pdf',
+      stem: 'Research-part1',
+      customNewTitle: 'Research',
+      resolvedNotebookId: 'nb-existing-created',
+      resolvedNotebookTitle: 'Research',
+    },
+    {
+      id: 2,
+      filename: 'Research-part2.pdf',
+      stem: 'Research-part2',
+      customNewTitle: '  research  ',
+    },
+  ];
+
+  const res = await runLocalFileImportBatch({
+    items,
+    targetMode: 'per-file',
+    async createNotebook(title) {
+      created.push(title);
+      return { id: 'nb-dup', title };
+    },
+    async uploadFile(nbId, item) {
+      uploads.push(`${nbId}:${item.filename}`);
+      return { url: `https://notebook.google.com/notebook/${nbId}`, sourceState: 'PROCESSING' };
+    },
+  });
+
+  assert.equal(res.ok, true);
+  assert.deepEqual(created, []);
+  assert.deepEqual(uploads, [
+    'nb-existing-created:Research-part1.pdf',
+    'nb-existing-created:Research-part2.pdf',
+  ]);
+});
+
+test('legacy uploadAudioSource preserves full 120-char base before extension', async () => {
+  clearTokenCache();
+  const base120 = 'x'.repeat(120);
+  const res = await uploadLegacyAudioSource('nb-1', base120, new Uint8Array([1, 2, 3]).buffer, {
+    mimeType: 'audio/mp4',
+    accountIndex: 0,
+    fetchFn: createLegacyUploadStubFetch(),
+  });
+  assert.equal(res.sourceTitle, `${base120}.m4a`);
+  assert.equal(res.sourceTitle.length, 124);
 });

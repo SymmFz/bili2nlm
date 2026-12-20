@@ -1,12 +1,13 @@
 /**
  * 独立本地文件导入页面（零额外权限）
  * - 支持多选与拖拽导入文档 / 音频 / 图片（单文件 ≤ 200 MiB）
- * - 方案 Y：顶部双态分段「导入同一笔记本 | 每文件新建笔记本」，
+ * - 顶部双态分段「导入同一笔记本 | 每文件新建笔记本」，
  *   后者默认按去扩展名文件名各自新建（同名自动去重合并），单行可懒挂载 combobox 改选已有笔记本
  */
 import {
   LOCAL_FILE_ACCEPT,
   formatFileSize,
+  normalizeNotebookTitleKey,
   runLocalFileImportBatch,
   validateLocalFile,
 } from '../utils/local-files.js';
@@ -60,7 +61,7 @@ const state = {
     notebookTitle: '',
     newNotebookTitle: '',
   },
-  singleCreatedNotebookId: '',
+  singleCreatedNotebook: null,
   items: [],
   nextItemId: 1,
   activePickerItemId: null,
@@ -76,7 +77,10 @@ const globalCombobox = globalThis.__GNC_NOTEBOOK_COMBOBOX__.createNotebookCombob
       notebookTitle: sel.notebookTitle,
       newNotebookTitle: sel.newNotebookTitle,
     };
-    state.singleCreatedNotebookId = '';
+    const nextKey = sel.mode === 'new' ? normalizeNotebookTitleKey(sel.newNotebookTitle) : '';
+    if (!nextKey || state.singleCreatedNotebook?.titleKey !== nextKey) {
+      state.singleCreatedNotebook = null;
+    }
     updateSubmitState();
   },
   onSubmit() {
@@ -542,10 +546,7 @@ function addFiles(fileList) {
   }
 
   if (added > 0) {
-    if (state.globalTarget.mode === 'new' && !state.globalTarget.newNotebookTitle) {
-      globalCombobox.setDefaultNewTitle(state.items[0].stem);
-    }
-    if (state.items.length === added) {
+    if (state.items.length === added || (state.globalTarget.mode === 'new' && !state.globalTarget.newNotebookTitle)) {
       globalCombobox.setDefaultNewTitle(state.items[0].stem);
     }
     renderQueue();
@@ -553,71 +554,109 @@ function addFiles(fileList) {
   }
 }
 
+function applyHintFilename(raw) {
+  const clean = String(raw || '').trim();
+  if (!clean) return;
+  hintTextEl.textContent = `当前打开的本地文件：${clean} — 请将其拖入下方区域或点击选择。`;
+  hintBannerEl.classList.remove('hidden');
+}
+
 async function handleImport() {
   const batchItems = getActionableItems();
   if (state.busy || batchItems.length === 0) return;
 
-  const hasPerm = await checkNotebookPermissions();
-  if (!hasPerm) {
-    showStatus('error', 'Firefox 尚未授予站点访问权限，请先点击「授权」后再上传。', [
-      createBtnAction('授权', () => requestNotebookPermissions()),
-    ]);
-    return;
-  }
-
-  closeActiveRowPicker();
   state.busy = true;
+  closeActiveRowPicker();
   renderQueue();
   updateSubmitState();
-  showStatus('info', `正在导入 ${batchItems.length} 个文件...`);
 
-  const batchResult = await runLocalFileImportBatch({
-    items: batchItems,
-    targetMode: state.targetMode,
-    globalTarget: {
-      ...state.globalTarget,
-      createdNotebookId: state.singleCreatedNotebookId,
-    },
-    createNotebook: (title) => createNotebookByMode(title, state.settings),
-    uploadFile: async (notebookId, item) => {
-      const buffer = await item.file.arrayBuffer();
-      return uploadFileSourceByMode(notebookId, item.filename, buffer, state.settings, {
-        mimeType: item.mimeType,
-        waitForActive: false,
-      });
-    },
-    onNotebookCreated(created) {
-      if (state.targetMode === 'single') {
-        state.singleCreatedNotebookId = created.id;
-      }
-      prependNotebookLocal(created);
-    },
-    onItemUpdate(id, update) {
-      const target = state.items.find((x) => x.id === id);
-      if (!target) return;
-      target.status = update.status || target.status;
-      if (typeof update.errorMessage === 'string') target.errorMessage = update.errorMessage;
-      else if (update.status === 'uploading' || update.status === 'success') target.errorMessage = '';
-      if (update.resolvedNotebookId) target.resolvedNotebookId = update.resolvedNotebookId;
-      if (update.resolvedNotebookTitle) target.resolvedNotebookTitle = update.resolvedNotebookTitle;
-      renderQueue();
-    },
-  });
+  const importSettings = { ...state.settings };
+  const batchMode = state.targetMode;
+  const capturedTarget = { ...state.globalTarget };
+  const capturedTitleKey =
+    capturedTarget.mode === 'new'
+      ? normalizeNotebookTitleKey(capturedTarget.newNotebookTitle || batchItems[0]?.stem || '新建笔记本')
+      : '';
+  const cachedCreatedId =
+    batchMode === 'single' && capturedTitleKey && state.singleCreatedNotebook?.titleKey === capturedTitleKey
+      ? state.singleCreatedNotebook.id
+      : '';
 
-  state.busy = false;
+  let batchResult;
+  try {
+    const hasPerm = await checkNotebookPermissions();
+    if (!hasPerm) {
+      showStatus('error', 'Firefox 尚未授予站点访问权限，请先点击「授权」后再上传。', [
+        createBtnAction('授权', () => requestNotebookPermissions()),
+      ]);
+      return;
+    }
+
+    showStatus('info', `正在导入 ${batchItems.length} 个文件...`);
+    batchResult = await runLocalFileImportBatch({
+      items: batchItems,
+      targetMode: batchMode,
+      globalTarget: { ...capturedTarget, createdNotebookId: cachedCreatedId },
+      createNotebook: (title) => createNotebookByMode(title, importSettings),
+      uploadFile: async (notebookId, item) => {
+        const buffer = await item.file.arrayBuffer();
+        return uploadFileSourceByMode(notebookId, item.filename, buffer, importSettings, {
+          mimeType: item.mimeType,
+          waitForActive: false,
+        });
+      },
+      onNotebookCreated(created) {
+        if (batchMode === 'single' && capturedTitleKey) {
+          state.singleCreatedNotebook = { titleKey: capturedTitleKey, id: created.id, title: created.title };
+        }
+        prependNotebookLocal(created);
+      },
+      onItemUpdate(id, update) {
+        const target = state.items.find((x) => x.id === id);
+        if (!target) return;
+        target.status = update.status || target.status;
+        if (typeof update.errorMessage === 'string') target.errorMessage = update.errorMessage;
+        else if (update.status === 'uploading' || update.status === 'success') target.errorMessage = '';
+        if (update.resolvedNotebookId) target.resolvedNotebookId = update.resolvedNotebookId;
+        if (update.resolvedNotebookTitle) target.resolvedNotebookTitle = update.resolvedNotebookTitle;
+        renderQueue();
+      },
+    });
+  } finally {
+    state.busy = false;
+  }
+
+  if (!batchResult) {
+    renderQueue();
+    updateSubmitState();
+    return;
+  }
   if (batchResult.createdNotebooks.length > 0 || batchResult.lastNotebookId) {
     ext.runtime
       .sendMessage({
         action: 'RECORD_LOCAL_IMPORT',
+        apiMode: importSettings.apiMode,
+        gcpProjectId: importSettings.gcpProjectId,
+        originAccountIndex: importSettings.googleAccountIndex,
         createdNotebooks: batchResult.createdNotebooks,
         lastNotebookId: batchResult.lastNotebookId,
         lastNotebookTitle: batchResult.lastNotebookTitle,
       })
       .catch(() => {});
   }
-  if (state.targetMode === 'single' && state.singleCreatedNotebookId && batchResult.failedCount === 0) {
-    globalCombobox.setSelection({ mode: 'existing', notebookId: state.singleCreatedNotebookId });
-    state.singleCreatedNotebookId = '';
+  const currentTitleKey =
+    state.globalTarget.mode === 'new'
+      ? normalizeNotebookTitleKey(state.globalTarget.newNotebookTitle || batchItems[0]?.stem || '新建笔记本')
+      : '';
+  if (
+    batchMode === 'single' &&
+    batchResult.failedCount === 0 &&
+    capturedTitleKey &&
+    state.singleCreatedNotebook?.titleKey === capturedTitleKey &&
+    currentTitleKey === capturedTitleKey
+  ) {
+    globalCombobox.setSelection({ mode: 'existing', notebookId: state.singleCreatedNotebook.id });
+    state.singleCreatedNotebook = null;
   }
   syncGlobalCombobox();
   renderQueue();
@@ -625,51 +664,33 @@ async function handleImport() {
 
   if (batchResult.succeeded > 0 && batchResult.failedCount === 0) {
     const actions = batchResult.lastNotebookUrl ? [createLinkAction(batchResult.lastNotebookUrl)] : [];
-    const suffix =
-      state.targetMode === 'per-file' && batchResult.createdNotebooks.length > 0
-        ? `（新建 ${batchResult.createdNotebooks.length} 个笔记本）`
-        : '';
+    const suffix = batchMode === 'per-file' && batchResult.createdNotebooks.length > 0
+      ? `（新建 ${batchResult.createdNotebooks.length} 个笔记本）` : '';
     showStatus('success', `已导入 ${batchResult.succeeded} 个文件${suffix}，后台解析中`, actions);
   } else if (batchResult.succeeded > 0) {
     const actions = batchResult.lastNotebookUrl ? [createLinkAction(batchResult.lastNotebookUrl)] : [];
     actions.push(createBtnAction('重试失败项', handleImport));
-    showStatus(
-      'warn',
-      `已导入 ${batchResult.succeeded}/${batchResult.total} 个文件，失败 ${batchResult.failedCount} 个`,
-      actions
-    );
+    showStatus('warn', `已导入 ${batchResult.succeeded}/${batchResult.total} 个文件，失败 ${batchResult.failedCount} 个`, actions);
   } else {
-    showStatus(
-      'error',
-      batchResult.lastError?.errorMessage || '导入失败',
-      buildErrorActions(batchResult.lastError, handleImport)
-    );
+    showStatus('error', batchResult.lastError?.errorMessage || '导入失败', buildErrorActions(batchResult.lastError, handleImport));
   }
 }
 
 async function init() {
   state.settings = await getSettings();
   syncHeader();
-
-  const hint = new URLSearchParams(window.location.search).get('hint') || '';
-  if (hint.trim()) {
-    hintTextEl.textContent = `当前打开的本地文件：${hint.trim()} — 请将其拖入下方区域或点击选择。`;
-    hintBannerEl.classList.remove('hidden');
-  }
-
-  globalCombobox.setSelection({
-    mode: 'existing',
-    notebookId: state.settings.lastNotebookId || '',
+  applyHintFilename(new URLSearchParams(window.location.search).get('hint'));
+  ext.runtime?.onMessage?.addListener((msg) => {
+    if (msg?.type === 'GNC_LOCAL_FILE_HINT') applyHintFilename(msg.hintFilename);
   });
+
+  globalCombobox.setSelection({ mode: 'existing', notebookId: state.settings.lastNotebookId || '' });
   await checkNotebookPermissions();
   await loadNotebooks(false);
   updateSubmitState();
 
   grantPermBtnEl.addEventListener('click', requestNotebookPermissions);
-  refreshBtnEl.addEventListener('click', () => {
-    hideStatus();
-    loadNotebooks(true);
-  });
+  refreshBtnEl.addEventListener('click', () => { hideStatus(); loadNotebooks(true); });
   modeSingleBtnEl.addEventListener('click', () => setTargetMode('single'));
   modePerFileBtnEl.addEventListener('click', () => setTargetMode('per-file'));
   submitBtnEl.addEventListener('click', handleImport);
@@ -677,7 +698,7 @@ async function init() {
     if (state.busy) return;
     closeActiveRowPicker();
     state.items = [];
-    state.singleCreatedNotebookId = '';
+    state.singleCreatedNotebook = null;
     skipNoticeEl.classList.add('hidden');
     hideStatus();
     renderQueue();
