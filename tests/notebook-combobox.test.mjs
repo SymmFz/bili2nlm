@@ -9,7 +9,7 @@ function loadComboboxModule() {
   return sandbox.__GNC_NOTEBOOK_COMBOBOX__;
 }
 
-const { computeComboboxViewModel } = loadComboboxModule();
+const { computeComboboxViewModel, resolveQuickCreateAction } = loadComboboxModule();
 
 const SAMPLE_NOTEBOOKS = [
   { id: 'nb-1', title: '前端工程化', emoji: '📓', sourceCount: 3 },
@@ -77,4 +77,90 @@ test('zero matches leaves only the create option as navigable index 0', () => {
   assert.equal(vmRes.items.length, 0);
   assert.deepEqual(vmRes.createOption, { title: 'Rust 异步编程', isFromQuery: true });
   assert.equal(vmRes.totalNavigable, 1);
+});
+
+test('quick create in existing mode switches to create using defaultNewTitle or fallback', () => {
+  assert.deepEqual(
+    resolveQuickCreateAction({
+      mode: 'existing',
+      open: false,
+      query: '',
+      notebooks: SAMPLE_NOTEBOOKS,
+      selectedNotebookId: 'nb-1',
+      defaultNewTitle: '  视频标题  ',
+    }),
+    { action: 'create', title: '视频标题' }
+  );
+
+  assert.deepEqual(
+    resolveQuickCreateAction({
+      mode: 'existing',
+      open: false,
+      notebooks: SAMPLE_NOTEBOOKS,
+      defaultNewTitle: '   ',
+    }),
+    { action: 'create', title: '新建笔记本' }
+  );
+});
+
+test('quick create in new mode toggles back to existing with selected, last, then first fallback', () => {
+  assert.deepEqual(
+    resolveQuickCreateAction({
+      mode: 'new',
+      open: false,
+      notebooks: SAMPLE_NOTEBOOKS,
+      selectedNotebookId: 'nb-2',
+      lastNotebookId: 'nb-3',
+    }),
+    { action: 'existing', notebook: SAMPLE_NOTEBOOKS[1] }
+  );
+
+  assert.deepEqual(
+    resolveQuickCreateAction({
+      mode: 'new',
+      open: false,
+      notebooks: SAMPLE_NOTEBOOKS,
+      selectedNotebookId: 'missing',
+      lastNotebookId: 'nb-3',
+    }),
+    { action: 'existing', notebook: SAMPLE_NOTEBOOKS[2] }
+  );
+
+  assert.deepEqual(
+    resolveQuickCreateAction({
+      mode: 'new',
+      open: false,
+      notebooks: SAMPLE_NOTEBOOKS,
+      selectedNotebookId: '',
+      lastNotebookId: 'missing',
+    }),
+    { action: 'existing', notebook: SAMPLE_NOTEBOOKS[0] }
+  );
+});
+
+test('quick create while dropdown is open with query creates using trimmed query even in new mode', () => {
+  assert.deepEqual(
+    resolveQuickCreateAction({
+      mode: 'new',
+      open: true,
+      query: '  自定义笔记本  ',
+      notebooks: SAMPLE_NOTEBOOKS,
+      selectedNotebookId: 'nb-1',
+      defaultNewTitle: '默认标题',
+    }),
+    { action: 'create', title: '自定义笔记本' }
+  );
+});
+
+test('quick create in new mode with no existing notebooks stays in create mode', () => {
+  assert.deepEqual(
+    resolveQuickCreateAction({
+      mode: 'new',
+      open: false,
+      query: '',
+      notebooks: [],
+      defaultNewTitle: '默认标题',
+    }),
+    { action: 'create', title: '默认标题' }
+  );
 });

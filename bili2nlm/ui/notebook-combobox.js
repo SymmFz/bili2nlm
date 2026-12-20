@@ -71,6 +71,37 @@
     };
   }
 
+  function resolveQuickCreateAction({
+    mode = 'existing',
+    open = false,
+    query = '',
+    notebooks = [],
+    selectedNotebookId = '',
+    lastNotebookId = '',
+    defaultNewTitle = '',
+  } = {}) {
+    const rawQuery = String(query || '').trim();
+    const fallbackTitle = String(defaultNewTitle || '').trim() || '新建笔记本';
+
+    if (open && rawQuery) {
+      return { action: 'create', title: rawQuery };
+    }
+
+    if (mode === 'new') {
+      const list = Array.isArray(notebooks) ? notebooks : [];
+      const fallbackNb =
+        (selectedNotebookId && list.find((n) => n.id === selectedNotebookId)) ||
+        (lastNotebookId && list.find((n) => n.id === lastNotebookId)) ||
+        list[0] ||
+        null;
+      if (fallbackNb) {
+        return { action: 'existing', notebook: fallbackNb };
+      }
+    }
+
+    return { action: 'create', title: fallbackTitle };
+  }
+
   function appendHighlightedText(container, text, query) {
     const str = String(text || '');
     const kw = String(query || '').trim();
@@ -139,6 +170,9 @@
     const root = document.createElement('div');
     root.className = 'nb-combo';
 
+    const controlRow = document.createElement('div');
+    controlRow.className = 'nb-combo-row';
+
     const control = document.createElement('div');
     control.className = 'nb-combo-control';
 
@@ -166,6 +200,15 @@
     control.appendChild(input);
     control.appendChild(toggleBtn);
 
+    const newBtn = document.createElement('button');
+    newBtn.type = 'button';
+    newBtn.className = 'nb-combo-new-btn';
+    newBtn.setAttribute('aria-pressed', 'false');
+    newBtn.textContent = '+ 新建';
+
+    controlRow.appendChild(control);
+    controlRow.appendChild(newBtn);
+
     const dropdown = document.createElement('div');
     dropdown.className = 'nb-combo-dropdown hidden';
 
@@ -178,7 +221,7 @@
 
     dropdown.appendChild(listEl);
     dropdown.appendChild(footerEl);
-    root.appendChild(control);
+    root.appendChild(controlRow);
     root.appendChild(dropdown);
 
     function getSelectedNotebook() {
@@ -199,6 +242,15 @@
     }
 
     function syncControlDisplay() {
+      const isNewMode = state.mode === 'new';
+      newBtn.classList.toggle('is-active', isNewMode);
+      newBtn.setAttribute('aria-pressed', isNewMode ? 'true' : 'false');
+      newBtn.title = isNewMode
+        ? state.notebooks.length > 0
+          ? '已选择新建（点击切回已有笔记本）'
+          : '新建笔记本'
+        : `新建「${state.defaultNewTitle || '新建笔记本'}」`;
+
       if (state.open) {
         chip.classList.add('hidden');
         control.classList.remove('has-chip');
@@ -206,12 +258,6 @@
         return;
       }
       input.value = '';
-      if (state.loading) {
-        chip.classList.add('hidden');
-        control.classList.remove('has-chip');
-        input.placeholder = '加载中...';
-        return;
-      }
       if (state.mode === 'new') {
         const title = state.newNotebookTitle || state.defaultNewTitle || '新建笔记本';
         chip.className = 'nb-combo-chip is-new';
@@ -219,6 +265,10 @@
         chip.title = `新建笔记本：${title}`;
         control.classList.add('has-chip');
         input.placeholder = '';
+      } else if (state.loading) {
+        chip.classList.add('hidden');
+        control.classList.remove('has-chip');
+        input.placeholder = '加载中...';
       } else {
         const nb = getSelectedNotebook();
         if (nb) {
@@ -470,6 +520,27 @@
         openDropdown();
       }
     });
+    newBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+    });
+    newBtn.addEventListener('click', () => {
+      const next = resolveQuickCreateAction({
+        mode: state.mode,
+        open: state.open,
+        query: state.query,
+        notebooks: state.notebooks,
+        selectedNotebookId: state.selectedNotebookId,
+        lastNotebookId: state.lastNotebookId,
+        defaultNewTitle: state.defaultNewTitle,
+      });
+      if (next.action === 'existing') {
+        commitExisting(next.notebook);
+      } else {
+        commitCreate(next.title);
+      }
+    });
+
+    syncControlDisplay();
 
     return {
       el: root,
@@ -511,6 +582,7 @@
 
   globalThis.__GNC_NOTEBOOK_COMBOBOX__ = {
     computeComboboxViewModel,
+    resolveQuickCreateAction,
     createNotebookCombobox,
   };
 })();

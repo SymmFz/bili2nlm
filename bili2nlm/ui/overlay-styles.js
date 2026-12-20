@@ -362,15 +362,23 @@
     .input::placeholder { color: var(--b2n-text-hint); }
     .input:focus, .select:focus { border-color: #4285f4; box-shadow: 0 0 0 2px rgba(66, 133, 244, 0.18); }
     .nb-combo { display: flex; flex-direction: column; gap: 4px; position: relative; }
+    .nb-combo-row { display: flex; align-items: center; gap: 6px; }
     .nb-combo-control {
-      display: flex; align-items: center; gap: 6px;
-      height: 34px; padding: 0 6px 0 9px;
-      border: 1px solid var(--b2n-input-border); border-radius: 7px;
-      background: var(--b2n-input-bg); cursor: text;
+      flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 6px 0 9px;
+      border: 1px solid var(--b2n-input-border); border-radius: 7px; background: var(--b2n-input-bg); cursor: text;
     }
-    .nb-combo-control:focus-within, .nb-combo-control.is-open {
-      border-color: #4285f4; box-shadow: 0 0 0 2px rgba(66, 133, 244, 0.18);
+    .nb-combo-control:focus-within, .nb-combo-control.is-open, .nb-combo-new-btn:focus-visible {
+      outline: none; border-color: #4285f4; box-shadow: 0 0 0 2px rgba(66, 133, 244, 0.18);
     }
+    .nb-combo-new-btn {
+      flex-shrink: 0; height: 34px; padding: 0 10px; border: 1px solid var(--b2n-input-border); border-radius: 7px;
+      background: var(--b2n-input-bg); color: #1a73e8; font-size: 12.5px; font-weight: 600; font-family: inherit;
+      white-space: nowrap; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+    }
+    :host(.bili2nlm-dark) .nb-combo-new-btn { color: #8ab4f8; }
+    .nb-combo-new-btn:hover { background: rgba(66, 133, 244, 0.1); border-color: rgba(66, 133, 244, 0.45); }
+    .nb-combo-new-btn.is-active { background: rgba(66, 133, 244, 0.16); border-color: #4285f4; }
+    :host(.bili2nlm-dark) .nb-combo-new-btn.is-active { background: rgba(138, 180, 248, 0.2); border-color: #8ab4f8; }
     .nb-combo-icon { flex-shrink: 0; color: var(--b2n-text-hint); }
     .nb-combo-chip {
       flex-shrink: 0; max-width: 68%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
