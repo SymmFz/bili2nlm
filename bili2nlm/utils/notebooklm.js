@@ -29,6 +29,7 @@ import {
   buildNotebookHomeUrl,
   normalizeAccountIndex,
 } from './storage.js';
+import { MAX_LOCAL_FILE_BYTES, sanitizeUploadFilename } from './local-files.js';
 import { classifyUrl } from './web-clipper.js';
 
 export class NotebookLMError extends Error {
@@ -618,43 +619,44 @@ function sanitizeAudioFilename(sourceTitle, mimeType = 'audio/mp4') {
 }
 
 /**
- * 通过 3 步 Scotty 可断点上传协议将音频字节直接导入 NotebookLM（由 Gemini 自动转写）
+ * 通过 3 步 Scotty 可断点上传协议将本地文件直接导入 NotebookLM
  * 1) RPC `o4cbdc` 注册文件并取得 SOURCE_ID
  * 2) POST `/upload/_/` (`x-goog-upload-command: start`) 获取 `x-goog-upload-url`
- * 3) POST `uploadUrl` (`x-goog-upload-command: upload, finalize`) 上传音频字节
+ * 3) POST `uploadUrl` (`x-goog-upload-command: upload, finalize`) 上传文件字节
  *
  * @param {string} notebookId
- * @param {string} sourceTitle
- * @param {ArrayBuffer | Uint8Array} audioBuffer
+ * @param {string} sourceFilename
+ * @param {ArrayBuffer | Uint8Array} fileBuffer
  * @param {{ mimeType?: string, accountIndex?: number, fetchFn?: typeof fetch }} [options]
  */
-export async function uploadAudioSource(
+export async function uploadFileSource(
   notebookId,
-  sourceTitle,
-  audioBuffer,
-  { mimeType = 'audio/mp4', accountIndex = 0, fetchFn = fetch } = {}
+  sourceFilename,
+  fileBuffer,
+  { mimeType = 'application/octet-stream', accountIndex = 0, fetchFn = fetch } = {}
 ) {
   const idx = normalizeAccountIndex(accountIndex);
-  if (!notebookId) {
-    throw new NotebookLMError('RPC_ERROR', '缺少目标笔记本 ID');
-  }
-  const byteLength = audioBuffer?.byteLength || 0;
+  if (!notebookId) throw new NotebookLMError('RPC_ERROR', '缺少目标笔记本 ID');
+  const byteLength = fileBuffer?.byteLength || 0;
   if (!byteLength) {
-    throw new NotebookLMError('RPC_ERROR', '音频数据为空，无法上传至 NotebookLM');
+    throw new NotebookLMError('RPC_ERROR', '文件数据为空，无法上传至 NotebookLM');
   }
-
-  const filename = sanitizeAudioFilename(sourceTitle, mimeType);
+  if (byteLength > MAX_LOCAL_FILE_BYTES) {
+    throw new NotebookLMError(
+      'RPC_ERROR',
+      `文件超过单文件 200 MiB 上限（当前 ${(byteLength / 1024 / 1024).toFixed(1)} MB）`
+    );
+  }
+  const filename = sanitizeUploadFilename(sourceFilename);
   const { data: regData, tokens } = await callRpc(
     RPC_IDS.ADD_SOURCE_FILE,
     buildRegisterFileSourceParams(filename, notebookId),
     { accountIndex: idx, sourcePath: `/notebook/${notebookId}`, fetchFn }
   );
-
   const sourceId = extractRegisteredSourceId(regData, filename);
   if (!sourceId) {
-    throw new NotebookLMError('RPC_ERROR', '预注册音频来源失败：未能从 ADD_SOURCE_FILE 响应中解析出 SOURCE_ID');
+    throw new NotebookLMError('RPC_ERROR', '预注册文件来源失败：未能从 ADD_SOURCE_FILE 响应中解析出 SOURCE_ID');
   }
-
   const startUrl = `${tokens.origin}${UPLOAD_PATH}?authuser=${idx}`;
   const startResp = await fetchWithTimeout(
     fetchFn,
@@ -674,18 +676,15 @@ export async function uploadAudioSource(
       body: JSON.stringify({ PROJECT_ID: notebookId, SOURCE_NAME: filename, SOURCE_ID: sourceId }),
     },
     30000,
-    '初始化 NotebookLM 音频上传会话超时'
+    '初始化 NotebookLM 文件上传会话超时'
   );
-
   if (!startResp.ok) {
-    throw new NotebookLMError('RPC_ERROR', `初始化 NotebookLM 音频上传失败（HTTP ${startResp.status}）`);
+    throw new NotebookLMError('RPC_ERROR', `初始化 NotebookLM 文件上传失败（HTTP ${startResp.status}）`);
   }
-
   const uploadUrl = startResp.headers.get('x-goog-upload-url');
   if (!uploadUrl) {
     throw new NotebookLMError('RPC_ERROR', 'NotebookLM 上传初始化响应缺少 x-goog-upload-url 头');
   }
-
   const finalizeResp = await fetchWithTimeout(
     fetchFn,
     uploadUrl,
@@ -699,16 +698,14 @@ export async function uploadAudioSource(
         'x-goog-upload-command': 'upload, finalize',
         'x-goog-upload-offset': '0',
       },
-      body: audioBuffer,
+      body: fileBuffer,
     },
     120000,
-    '上传音频至 NotebookLM 超时（文件可能较大或网络波动）'
+    '上传文件至 NotebookLM 超时（文件可能较大或网络波动）'
   );
-
   if (!finalizeResp.ok) {
-    throw new NotebookLMError('RPC_ERROR', `上传音频字节到 NotebookLM 失败（HTTP ${finalizeResp.status}）`);
+    throw new NotebookLMError('RPC_ERROR', `上传文件字节到 NotebookLM 失败（HTTP ${finalizeResp.status}）`);
   }
-
   return {
     notebookId,
     sourceId,
@@ -716,4 +713,14 @@ export async function uploadAudioSource(
     origin: tokens.origin,
     url: buildNotebookDirectUrl(tokens.origin, idx, notebookId),
   };
+}
+
+/** 上传纯音频来源（兼容既有调用方） */
+export async function uploadAudioSource(notebookId, sourceTitle, audioBuffer, options = {}) {
+  const mimeType = options.mimeType || 'audio/mp4';
+  return uploadFileSource(notebookId, sanitizeAudioFilename(sourceTitle, mimeType), audioBuffer, {
+    mimeType,
+    accountIndex: options.accountIndex,
+    fetchFn: options.fetchFn,
+  });
 }

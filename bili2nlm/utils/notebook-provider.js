@@ -13,6 +13,7 @@ import {
   getSourceStatus as getLegacySourceStatus,
   listNotebooks as listLegacyNotebooks,
   uploadAudioSource as uploadLegacyAudioSource,
+  uploadFileSource as uploadLegacyFileSource,
 } from './notebooklm.js';
 import {
   OFFICIAL_WEB_ORIGIN,
@@ -22,6 +23,7 @@ import {
   deleteSource as deleteOfficialSource,
   listNotebooks as listOfficialNotebooks,
   uploadAudioSource as uploadOfficialAudioSource,
+  uploadFileSource as uploadOfficialFileSource,
 } from './official-notebook.js';
 import { NOTEBOOKLM_DEFAULT_ORIGIN } from './rpc-config.js';
 import { buildNotebookHomeUrl, normalizeAccountIndex } from './storage.js';
@@ -309,6 +311,44 @@ export async function uploadAudioSourceByMode(
       fetchFn: options.fetchFn,
     }
   );
+
+  return {
+    ...result,
+    sourceState: 'PROCESSING',
+  };
+}
+
+/**
+ * 按当前模式上传通用本地文件来源
+ */
+export async function uploadFileSourceByMode(
+  notebookId,
+  filename,
+  fileBuffer,
+  settings,
+  options = {}
+) {
+  if (isOfficialApiMode(settings)) {
+    return uploadOfficialFileSource(notebookId, filename, fileBuffer, settings, {
+      mimeType: options.mimeType,
+      fetchFn: options.fetchFn,
+      authContext: options.authContext,
+      waitForActive: options.waitForActive,
+      pollOptions: options.pollOptions,
+      sleepFn: options.sleepFn,
+    });
+  }
+
+  const accountIndex =
+    typeof options.accountIndex === 'number'
+      ? normalizeAccountIndex(options.accountIndex)
+      : normalizeAccountIndex(settings?.googleAccountIndex);
+
+  const result = await uploadLegacyFileSource(notebookId, filename, fileBuffer, {
+    mimeType: options.mimeType,
+    accountIndex,
+    fetchFn: options.fetchFn,
+  });
 
   return {
     ...result,
