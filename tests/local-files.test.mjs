@@ -378,3 +378,73 @@ test('runLocalFileImportBatch marks immediate FAILED or ERROR sourceState as err
   assert.equal(res.results[0].errorCode, 'SOURCE_FAILED');
   assert.ok(updates.some((u) => u.id === 1 && u.status === 'error' && u.errorCode === 'SOURCE_FAILED'));
 });
+
+test('runLocalFileImportBatch per-file mode uses seedItems without re-uploading them and excludes existing overrides', async () => {
+  const created = [];
+  const uploads = [];
+  const seedItems = [
+    {
+      id: 1,
+      filename: 'Done-new.pdf',
+      stem: 'Done-new',
+      customNewTitle: 'Research',
+      resolvedNotebookId: 'nb-created-1',
+      resolvedNotebookTitle: 'Research',
+    },
+    {
+      id: 2,
+      filename: 'Done-override.pdf',
+      stem: 'Done-override',
+      customNewTitle: 'Manual',
+      targetOverride: { kind: 'existing', notebookId: 'nb-old', notebookTitle: '旧笔记本' },
+      resolvedNotebookId: 'nb-old',
+      resolvedNotebookTitle: '旧笔记本',
+    },
+  ];
+  const items = [
+    { id: 3, filename: 'Next-same.pdf', stem: 'Next-same', customNewTitle: '  research  ' },
+    { id: 4, filename: 'Next-manual.pdf', stem: 'Next-manual', customNewTitle: 'manual' },
+  ];
+
+  const res = await runLocalFileImportBatch({
+    items,
+    seedItems,
+    targetMode: 'per-file',
+    async createNotebook(title) {
+      created.push(title);
+      return { id: 'nb-created-2', title };
+    },
+    async uploadFile(nbId, item) {
+      uploads.push(`${nbId}:${item.filename}`);
+      return { url: `https://notebook.google.com/notebook/${nbId}`, sourceState: 'PROCESSING' };
+    },
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.total, 2);
+  assert.deepEqual(created, ['manual']);
+  assert.deepEqual(uploads, ['nb-created-1:Next-same.pdf', 'nb-created-2:Next-manual.pdf']);
+});
+
+test('runLocalFileImportBatch single mode leaves lastNotebookId empty when all uploads fail even after creating a notebook', async () => {
+  const res = await runLocalFileImportBatch({
+    items: [{ id: 1, filename: 'broken.pdf', stem: 'broken', mimeType: 'application/pdf' }],
+    targetMode: 'single',
+    globalTarget: { mode: 'new', newNotebookTitle: '临时笔记本' },
+    async createNotebook(title) {
+      return { id: 'nb-temp', title, url: 'https://notebook.google.com/notebook/nb-temp' };
+    },
+    async uploadFile() {
+      throw new NotebookLMError('NETWORK_ERROR', '上传中断');
+    },
+  });
+
+  assert.equal(res.ok, false);
+  assert.equal(res.succeeded, 0);
+  assert.equal(res.failedCount, 1);
+  assert.equal(res.createdNotebooks.length, 1);
+  assert.equal(res.createdNotebooks[0].id, 'nb-temp');
+  assert.equal(res.lastNotebookId, '');
+  assert.equal(res.lastNotebookTitle, '');
+  assert.equal(res.lastNotebookUrl, '');
+});

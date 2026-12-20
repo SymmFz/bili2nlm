@@ -250,6 +250,7 @@ function assertUploadNotFailed(res) {
  */
 export async function runLocalFileImportBatch({
   items = [],
+  seedItems = [],
   targetMode = 'single',
   globalTarget = {},
   createNotebook,
@@ -341,10 +342,6 @@ export async function runLocalFileImportBatch({
       }
     }
 
-    lastNotebookId = targetId;
-    lastNotebookTitle = targetTitle;
-    lastNotebookUrl = targetUrl;
-
     for (const item of items) {
       onItemUpdate?.(item.id, { status: 'uploading', notebookId: targetId, notebookTitle: targetTitle });
       try {
@@ -353,7 +350,7 @@ export async function runLocalFileImportBatch({
         succeeded += 1;
         lastNotebookId = targetId;
         lastNotebookTitle = targetTitle;
-        if (res?.url) lastNotebookUrl = res.url;
+        lastNotebookUrl = res?.url || lastNotebookUrl || targetUrl;
         const update = {
           status: 'success',
           notebookId: targetId,
@@ -392,8 +389,8 @@ export async function runLocalFileImportBatch({
   }
 
   // per-file 模式（支持单行覆盖已有笔记本、同名标题去重复用及重试复用已建笔记本）
-  for (const item of items) {
-    if (item.resolvedNotebookId && item.targetOverride?.kind !== 'existing') {
+  for (const item of [...seedItems, ...items]) {
+    if (item?.resolvedNotebookId && item.targetOverride?.kind !== 'existing') {
       const title = String(item.customNewTitle || '').trim() || item.stem || '本地文件';
       const key = normalizeNotebookTitleKey(title);
       if (key && !createdByTitleKey.has(key)) {

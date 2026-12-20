@@ -669,21 +669,23 @@ export function initClipTab({
     }
   });
 
+  let consumingSelection = false;
   async function consumePendingLocalSelection() {
-    if (!ext?.storage?.local) return;
+    if (consumingSelection || document.visibilityState === 'hidden' || !ext?.runtime?.sendMessage) return;
+    consumingSelection = true;
     try {
-      const res = await ext.storage.local.get('gnc_pending_selection');
-      const pending = res?.gnc_pending_selection;
+      const res = await ext.runtime.sendMessage({ action: 'CONSUME_PENDING_SELECTION' });
+      const pending = res?.ok ? res.pending : null;
       if (!pending?.selectionText) return;
-      await ext.storage.local.remove('gnc_pending_selection');
-      if (pending.createdAt && Date.now() - pending.createdAt > 60 * 1000) return;
       manualDetailsEl.open = true;
       manualTabTextBtn.click();
       manualTextTitleEl.value = String(pending.title || '本地文件摘录').trim();
       manualTextBodyEl.value = String(pending.selectionText || '');
       showJobStatus('info', '已填入选中文本，选择目标笔记本后点击「导入文本笔记」。', [], true);
     } catch {
-      // 忽略存储读取异常
+      // 忽略消息通道异常
+    } finally {
+      consumingSelection = false;
     }
   }
 
@@ -697,6 +699,15 @@ export function initClipTab({
   syncEngineBadge(initialSettings);
   detectActiveTab();
   consumePendingLocalSelection();
+  window.addEventListener('focus', () => consumePendingLocalSelection());
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') consumePendingLocalSelection();
+  });
+  ext.runtime?.onMessage?.addListener((msg) => {
+    if (msg?.type === 'GNC_PENDING_LOCAL_SELECTION' && document.visibilityState !== 'hidden') {
+      consumePendingLocalSelection();
+    }
+  });
   if (autoLoadNotebooks) {
     loadNotebooks(false);
   }

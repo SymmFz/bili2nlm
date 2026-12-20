@@ -20,7 +20,7 @@ import {
 } from './utils/notebook-provider.js';
 import { NotebookLMError, clearTokenCache } from './utils/notebooklm.js';
 import { clearOfficialAuth, getAuthStatusSummary, getOAuthRedirectUri, saveManualToken, startOAuthLogin } from './utils/official-auth.js';
-import { dispatchToTabClipper, extractPageFromTab, handleContextMenuClick, syncContextMenus } from './utils/context-menus.js';
+import { dequeuePendingSelection, dispatchToTabClipper, extractPageFromTab, handleContextMenuClick, syncContextMenus } from './utils/context-menus.js';
 import { getSettings, mergeSettingsPatch, normalizeAccountIndex, saveAccountEmail, saveLastOAuthError, saveSettings } from './utils/storage.js';
 import { buildNotebookCacheKey, createBackgroundJobCoordinator, createNotebookListCache } from './utils/import-jobs.js';
 import { classifyUrl, formatClippedPageDocument, parseBatchUrls } from './utils/web-clipper.js';
@@ -304,22 +304,28 @@ async function handleMessage(message, sender = null) {
     }
 
     case 'RECORD_LOCAL_IMPORT': {
-      const { settings, accountIndex } = await prepareContext(message);
+      const filesUrl = ext?.runtime?.getURL?.('files/files.html') || '';
+      const senderUrl = typeof sender?.url === 'string' ? sender.url : '';
+      const fromFiles = !filesUrl || senderUrl === filesUrl || senderUrl.startsWith(`${filesUrl}?`) || senderUrl.startsWith(`${filesUrl}#`);
+      if (!fromFiles) {
+        return { ok: false, errorCode: 'FORBIDDEN', errorMessage: '仅本地文件导入页可记录导入结果。' };
+      }
+      const settings = await getSettings();
+      const accountIndex = typeof message?.accountIndex === 'number' ? normalizeAccountIndex(message.accountIndex) : settings.googleAccountIndex;
       const currentKey = buildNotebookCacheKey(settings, accountIndex);
-      const originKey =
-        message.apiMode === 'official' || message.apiMode === 'legacy'
-          ? buildNotebookCacheKey(
-              { apiMode: message.apiMode, gcpProjectId: message.gcpProjectId },
-              message.originAccountIndex
-            )
-          : currentKey;
-      const createdList = Array.isArray(message.createdNotebooks) ? message.createdNotebooks : [];
-      for (const nb of createdList) notebookListCache.prependNotebook(originKey, nb);
+      const originKey = message.apiMode === 'official' || message.apiMode === 'legacy'
+        ? buildNotebookCacheKey({ apiMode: message.apiMode, gcpProjectId: message.gcpProjectId }, message.originAccountIndex)
+        : currentKey;
       if (originKey === currentKey) {
+        const createdList = Array.isArray(message.createdNotebooks) ? message.createdNotebooks : [];
+        for (const nb of createdList) notebookListCache.prependNotebook(currentKey, nb);
         await recordLastNotebook(message.lastNotebookId, message.lastNotebookTitle);
       }
       return { ok: true };
     }
+
+    case 'CONSUME_PENDING_SELECTION':
+      return { ok: true, pending: await dequeuePendingSelection(ext) };
 
     case 'EXTRACT_TAB_ARTICLE': {
       try {
@@ -432,6 +438,7 @@ async function handleMessage(message, sender = null) {
       const payload = {
         ok: true,
         ...result,
+        contextKey: cacheKey,
         accountFallbackToDefault,
         notebookHomeUrl: getNotebookHomeUrlForSettings(settings, accountIndex),
       };

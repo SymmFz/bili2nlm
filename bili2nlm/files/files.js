@@ -18,7 +18,9 @@ import {
   isOfficialApiMode,
   uploadFileSourceByMode,
 } from '../utils/notebook-provider.js';
-import { getSettings } from '../utils/storage.js';
+import { buildNotebookCacheKey } from '../utils/import-jobs.js';
+import { getValidAuthContext } from '../utils/official-auth.js';
+import { STORAGE_KEY, getSettings } from '../utils/storage.js';
 
 const ext = globalThis.browser ?? globalThis.chrome;
 
@@ -93,6 +95,13 @@ function clearEl(el) {
   while (el.firstChild) el.removeChild(el.firstChild);
 }
 
+function createEl(tag, className = '', text = '') {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text) el.textContent = text;
+  return el;
+}
+
 function showStatus(phase, message, actions = []) {
   statusBoxEl.className = `clip-status ${phase}`;
   statusTextEl.textContent = message;
@@ -106,20 +115,16 @@ function hideStatus() {
 }
 
 function createLinkAction(url, text = '打开笔记本 ↗') {
-  const a = document.createElement('a');
-  a.className = 'clip-link';
+  const a = createEl('a', 'clip-link', text);
   a.href = url;
   a.target = '_blank';
   a.rel = 'noopener noreferrer';
-  a.textContent = text;
   return a;
 }
 
-function createBtnAction(text, onClick) {
-  const btn = document.createElement('button');
+function createBtnAction(text, onClick, className = 'btn-mini') {
+  const btn = createEl('button', className, text);
   btn.type = 'button';
-  btn.className = 'btn-mini';
-  btn.textContent = text;
   btn.addEventListener('click', onClick);
   return btn;
 }
@@ -214,30 +219,52 @@ function syncGlobalCombobox() {
   };
 }
 
+function applySettingsContext(nextSettings) {
+  if (!nextSettings) return false;
+  const prevKey = state.settings ? buildNotebookCacheKey(state.settings) : '';
+  const nextKey = buildNotebookCacheKey(nextSettings);
+  state.settings = nextSettings;
+  syncHeader();
+  if (prevKey && prevKey !== nextKey) {
+    state.singleCreatedNotebook = null;
+    state.notebooks = [];
+    closeActiveRowPicker();
+    for (const item of state.items) {
+      item.targetOverride = null;
+      item.resolvedNotebookId = '';
+      item.resolvedNotebookTitle = '';
+    }
+    globalCombobox.setSelection({ mode: 'existing', notebookId: nextSettings.lastNotebookId || '' });
+    return true;
+  }
+  return false;
+}
+
 function prependNotebookLocal(nb) {
   if (!nb?.id) return;
   state.notebooks = [
     { id: nb.id, title: nb.title || '新建笔记本', emoji: '📓', sourceCount: null },
     ...state.notebooks.filter((n) => n.id !== nb.id),
   ];
-  if (state.settings) {
-    state.settings.lastNotebookId = nb.id;
-    state.settings.lastNotebookTitle = nb.title || nb.id;
-  }
 }
 
 async function loadNotebooks(forceRefresh = false) {
+  if (state.busy) return;
   state.notebooksLoading = true;
   refreshBtnEl.disabled = true;
   syncGlobalCombobox();
   updateSubmitState();
 
   try {
+    const contextChanged = applySettingsContext(await getSettings());
+    if (contextChanged) await checkNotebookPermissions();
+    const requestedKey = buildNotebookCacheKey(state.settings);
     const res = await ext.runtime.sendMessage({ action: 'LIST_NOTEBOOKS', forceRefresh });
     state.notebooksLoading = false;
-    refreshBtnEl.disabled = false;
+    if (state.busy) return;
     if (!res?.ok) {
       syncGlobalCombobox();
+      if (contextChanged) renderQueue();
       updateSubmitState();
       showStatus(
         'error',
@@ -245,6 +272,22 @@ async function loadNotebooks(forceRefresh = false) {
         buildErrorActions(res, () => loadNotebooks(true))
       );
       return;
+    }
+    let switched = contextChanged;
+    if (res.contextKey && res.contextKey !== requestedKey) {
+      const fresh = await getSettings();
+      if (state.busy) return;
+      if (buildNotebookCacheKey(fresh) !== res.contextKey) {
+        syncGlobalCombobox();
+        renderQueue();
+        updateSubmitState();
+        showStatus('warn', '账号或模式已变更，请刷新笔记本列表后再导入。', [
+          createBtnAction('刷新', () => loadNotebooks(true)),
+        ]);
+        return;
+      }
+      switched = applySettingsContext(fresh) || switched;
+      await checkNotebookPermissions();
     }
     state.notebooks = res.notebooks || [];
     if (!isOfficialApiMode(state.settings) && res.accountEmail) {
@@ -268,11 +311,11 @@ async function loadNotebooks(forceRefresh = false) {
       });
     }
     syncGlobalCombobox();
-    if (state.targetMode === 'per-file') renderQueue();
+    if (state.targetMode === 'per-file' || switched) renderQueue();
     updateSubmitState();
   } catch (err) {
     state.notebooksLoading = false;
-    refreshBtnEl.disabled = false;
+    if (state.busy) return;
     syncGlobalCombobox();
     updateSubmitState();
     showStatus('error', err?.message || '获取笔记本列表失败', [
@@ -282,14 +325,14 @@ async function loadNotebooks(forceRefresh = false) {
 }
 
 function getActionableItems() {
-  const retryable = state.items.filter((i) => i.status === 'pending' || i.status === 'error');
-  return retryable;
+  return state.items.filter((i) => i.status === 'pending' || i.status === 'error');
 }
 
 function updateSubmitState() {
   const hasItems = state.items.length > 0;
   queueCardEl.classList.toggle('hidden', !hasItems);
   queueTitleEl.textContent = `已选 ${state.items.length} 个文件`;
+  refreshBtnEl.disabled = state.busy || state.notebooksLoading;
   clearBtnEl.disabled = state.busy;
   modeSingleBtnEl.disabled = state.busy;
   modePerFileBtnEl.disabled = state.busy;
@@ -372,133 +415,80 @@ function mountRowPicker(item, containerEl) {
   containerEl.appendChild(picker.el);
 }
 
+function toggleRowPicker(itemId) {
+  if (state.activePickerItemId === itemId) closeActiveRowPicker();
+  else state.activePickerItemId = itemId;
+  renderQueue();
+}
+
 function renderQueue() {
   clearEl(queueListEl);
   const canPickExisting = state.notebooks.length > 0;
-
   for (const item of state.items) {
-    const li = document.createElement('li');
-    li.className = 'file-row';
+    const li = createEl('li', 'file-row');
     li.dataset.itemId = String(item.id);
-
-    const head = document.createElement('div');
-    head.className = 'file-row-head';
-
-    const info = document.createElement('div');
-    info.className = 'file-row-info';
-    const nameEl = document.createElement('span');
-    nameEl.className = 'file-row-name';
-    nameEl.textContent = item.filename;
+    const head = createEl('div', 'file-row-head');
+    const info = createEl('div', 'file-row-info');
+    const nameEl = createEl('span', 'file-row-name', item.filename);
     nameEl.title = item.filename;
-    const sizeEl = document.createElement('span');
-    sizeEl.className = 'file-row-size';
-    sizeEl.textContent = formatFileSize(item.size);
-    info.appendChild(nameEl);
-    info.appendChild(sizeEl);
-
-    const statusEl = document.createElement('span');
-    statusEl.className = `file-row-status ${item.status}`;
-    statusEl.textContent = renderStatusLabel(item.status);
-
-    const removeBtn = document.createElement('button');
-    removeBtn.type = 'button';
-    removeBtn.className = 'file-row-remove';
-    removeBtn.setAttribute('aria-label', `移除 ${item.filename}`);
-    removeBtn.textContent = '×';
-    removeBtn.disabled = state.busy;
-    removeBtn.addEventListener('click', () => {
+    info.append(nameEl, createEl('span', 'file-row-size', formatFileSize(item.size)));
+    const removeBtn = createBtnAction('×', () => {
       if (state.activePickerItemId === item.id) closeActiveRowPicker();
       state.items = state.items.filter((x) => x.id !== item.id);
       renderQueue();
       updateSubmitState();
-    });
-
-    head.appendChild(info);
-    head.appendChild(statusEl);
-    head.appendChild(removeBtn);
+    }, 'file-row-remove');
+    removeBtn.setAttribute('aria-label', `移除 ${item.filename}`);
+    removeBtn.disabled = state.busy;
+    head.append(info, createEl('span', `file-row-status ${item.status}`, renderStatusLabel(item.status)), removeBtn);
     li.appendChild(head);
 
     if (state.targetMode === 'per-file' && item.status !== 'success') {
-      const targetRow = document.createElement('div');
-      targetRow.className = 'file-row-target';
+      const targetRow = createEl('div', 'file-row-target');
       const locked = state.busy;
-
       if (item.targetOverride?.kind === 'existing' && item.targetOverride.notebookId) {
-        const pill = document.createElement('span');
-        pill.className = 'file-row-existing-pill';
         const title = item.targetOverride.notebookTitle || item.targetOverride.notebookId;
-        pill.textContent = `→ 📓 ${title}`;
+        const pill = createEl('span', 'file-row-existing-pill', `→ 📓 ${title}`);
         pill.title = title;
         targetRow.appendChild(pill);
-
         if (canPickExisting) {
-          const changeBtn = createBtnAction('改选', () => {
-            if (state.activePickerItemId === item.id) {
-              closeActiveRowPicker();
-            } else {
-              state.activePickerItemId = item.id;
-            }
-            renderQueue();
-          });
-          changeBtn.classList.add('file-row-action-btn');
-          changeBtn.disabled = locked;
-          targetRow.appendChild(changeBtn);
+          const btn = createBtnAction('改选', () => toggleRowPicker(item.id), 'btn-mini file-row-action-btn');
+          btn.disabled = locked;
+          targetRow.appendChild(btn);
         }
-
         const resetBtn = createBtnAction('恢复新建', () => {
           item.targetOverride = null;
           item.resolvedNotebookId = '';
           item.resolvedNotebookTitle = '';
           if (state.activePickerItemId === item.id) closeActiveRowPicker();
           renderQueue();
-        });
-        resetBtn.classList.add('file-row-action-btn');
+        }, 'btn-mini file-row-action-btn');
         resetBtn.disabled = locked;
         targetRow.appendChild(resetBtn);
       } else {
-        const titleInput = document.createElement('input');
+        const titleInput = createEl('input', 'text-input file-row-title-input');
         titleInput.type = 'text';
-        titleInput.className = 'text-input file-row-title-input';
         titleInput.value = item.customNewTitle;
         titleInput.placeholder = item.stem;
         titleInput.disabled = locked || Boolean(item.resolvedNotebookId);
-        titleInput.addEventListener('input', () => {
-          item.customNewTitle = titleInput.value;
-        });
+        titleInput.addEventListener('input', () => { item.customNewTitle = titleInput.value; });
         targetRow.appendChild(titleInput);
-
         if (canPickExisting) {
-          const pickBtn = createBtnAction('选已有', () => {
-            if (state.activePickerItemId === item.id) {
-              closeActiveRowPicker();
-            } else {
-              state.activePickerItemId = item.id;
-            }
-            renderQueue();
-          });
-          pickBtn.classList.add('file-row-action-btn');
+          const pickBtn = createBtnAction('选已有', () => toggleRowPicker(item.id), 'btn-mini file-row-action-btn');
           pickBtn.disabled = locked;
           targetRow.appendChild(pickBtn);
         }
       }
-
       li.appendChild(targetRow);
-
       if (state.activePickerItemId === item.id && !locked) {
-        const pickerWrap = document.createElement('div');
-        pickerWrap.className = 'file-row-picker-wrap';
+        const pickerWrap = createEl('div', 'file-row-picker-wrap');
         mountRowPicker(item, pickerWrap);
         li.appendChild(pickerWrap);
       }
     }
-
     if (item.status === 'error' && item.errorMessage) {
-      const errEl = document.createElement('div');
-      errEl.className = 'file-row-error';
-      errEl.textContent = item.errorMessage;
-      li.appendChild(errEl);
+      li.appendChild(createEl('div', 'file-row-error', item.errorMessage));
     }
-
     queueListEl.appendChild(li);
   }
 }
@@ -592,16 +582,24 @@ async function handleImport() {
       return;
     }
 
+    const batchAuthContext = isOfficialApiMode(importSettings)
+      ? await getValidAuthContext(importSettings)
+      : undefined;
+    const seedItems = state.items.filter(
+      (i) => i.status === 'success' && i.resolvedNotebookId && i.targetOverride?.kind !== 'existing'
+    );
     showStatus('info', `正在导入 ${batchItems.length} 个文件...`);
     batchResult = await runLocalFileImportBatch({
       items: batchItems,
+      seedItems,
       targetMode: batchMode,
       globalTarget: { ...capturedTarget, createdNotebookId: cachedCreatedId },
-      createNotebook: (title) => createNotebookByMode(title, importSettings),
+      createNotebook: (title) => createNotebookByMode(title, importSettings, { authContext: batchAuthContext }),
       uploadFile: async (notebookId, item) => {
         const buffer = await item.file.arrayBuffer();
         return uploadFileSourceByMode(notebookId, item.filename, buffer, importSettings, {
           mimeType: item.mimeType,
+          authContext: batchAuthContext,
           waitForActive: false,
         });
       },
@@ -622,14 +620,27 @@ async function handleImport() {
         renderQueue();
       },
     });
+  } catch (err) {
+    showStatus(
+      'error',
+      err?.message || '导入失败',
+      buildErrorActions({ errorCode: err?.code || '', errorMessage: err?.message || '' }, handleImport)
+    );
+    return;
   } finally {
     state.busy = false;
-  }
-
-  if (!batchResult) {
     renderQueue();
     updateSubmitState();
-    return;
+  }
+
+  if (!batchResult) return;
+  if (
+    batchResult.lastNotebookId &&
+    state.settings &&
+    buildNotebookCacheKey(state.settings) === buildNotebookCacheKey(importSettings)
+  ) {
+    state.settings.lastNotebookId = batchResult.lastNotebookId;
+    state.settings.lastNotebookTitle = batchResult.lastNotebookTitle || batchResult.lastNotebookId;
   }
   if (batchResult.createdNotebooks.length > 0 || batchResult.lastNotebookId) {
     ext.runtime
@@ -659,7 +670,6 @@ async function handleImport() {
     state.singleCreatedNotebook = null;
   }
   syncGlobalCombobox();
-  renderQueue();
   updateSubmitState();
 
   if (batchResult.succeeded > 0 && batchResult.failedCount === 0) {
@@ -683,6 +693,13 @@ async function init() {
   ext.runtime?.onMessage?.addListener((msg) => {
     if (msg?.type === 'GNC_LOCAL_FILE_HINT') applyHintFilename(msg.hintFilename);
   });
+  ext.storage?.onChanged?.addListener((changes, area) => {
+    if (area !== 'local' || state.busy || !changes?.[STORAGE_KEY]?.newValue) return;
+    const next = changes[STORAGE_KEY].newValue;
+    if (state.settings && buildNotebookCacheKey(next) !== buildNotebookCacheKey(state.settings)) {
+      loadNotebooks(false);
+    }
+  });
 
   globalCombobox.setSelection({ mode: 'existing', notebookId: state.settings.lastNotebookId || '' });
   await checkNotebookPermissions();
@@ -705,27 +722,15 @@ async function init() {
     updateSubmitState();
   });
 
-  dropzoneEl.addEventListener('click', (e) => {
-    if (e.target !== fileInputEl) fileInputEl.click();
-  });
+  dropzoneEl.addEventListener('click', (e) => { if (e.target !== fileInputEl) fileInputEl.click(); });
   dropzoneEl.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      fileInputEl.click();
-    }
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInputEl.click(); }
   });
-  dropzoneEl.addEventListener('dragenter', (e) => {
-    e.preventDefault();
-    dropzoneEl.classList.add('is-dragover');
-  });
-  dropzoneEl.addEventListener('dragover', (e) => {
-    e.preventDefault();
-    dropzoneEl.classList.add('is-dragover');
-  });
+  for (const evt of ['dragenter', 'dragover']) {
+    dropzoneEl.addEventListener(evt, (e) => { e.preventDefault(); dropzoneEl.classList.add('is-dragover'); });
+  }
   dropzoneEl.addEventListener('dragleave', (e) => {
-    if (!dropzoneEl.contains(e.relatedTarget)) {
-      dropzoneEl.classList.remove('is-dragover');
-    }
+    if (!dropzoneEl.contains(e.relatedTarget)) dropzoneEl.classList.remove('is-dragover');
   });
   dropzoneEl.addEventListener('drop', (e) => {
     e.preventDefault();

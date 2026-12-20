@@ -3,8 +3,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
+  PENDING_SELECTION_STORAGE_KEY,
+  PENDING_SELECTION_TTL_MS,
   buildContextMenuSpecs,
+  dequeuePendingSelection,
   dispatchToTabClipper,
+  enqueuePendingSelection,
   extractPageFromTab,
   handleContextMenuClick,
   openLocalFileImporter,
@@ -193,40 +197,85 @@ test('openLocalFileImporter focuses existing importer tab without reloading URL 
   });
 });
 
-test('handleContextMenuClick persists pending selection when local_selection has no lastNotebookId', async () => {
-  let saved = null;
-  let popupOpened = false;
+test('handleContextMenuClick queues local_selection drafts FIFO, prunes expired entries, and notifies openOptionsPage fallback', async () => {
+  const store = {};
+  const sentMessages = [];
+  let popupCalls = 0;
+  let optionsOpened = false;
   const fakeExt = {
     storage: {
       local: {
+        async get(key) {
+          return { [key]: store[key] };
+        },
         async set(obj) {
-          saved = obj;
+          Object.assign(store, obj);
+        },
+        async remove(key) {
+          delete store[key];
         },
       },
     },
     action: {
       async openPopup() {
-        popupOpened = true;
+        popupCalls += 1;
+        if (popupCalls === 2) throw new Error('popup unavailable');
       },
     },
+    runtime: {
+      async openOptionsPage() {
+        optionsOpened = true;
+      },
+      async sendMessage(msg) {
+        sentMessages.push(msg);
+      },
+    },
+  };
+
+  await enqueuePendingSelection(
+    fakeExt,
+    { title: 'stale.pdf', selectionText: 'expired quote' },
+    Date.now() - PENDING_SELECTION_TTL_MS - 1000
+  );
+
+  const deps = {
+    getSettings: async () => ({ lastNotebookId: '', lastNotebookTitle: '' }),
+    importUrl: async () => ({ ok: true }),
+    importClippedText: async () => ({ ok: true }),
   };
 
   await handleContextMenuClick(
     fakeExt,
     {
       menuItemId: CONTEXT_MENU_IDS.LOCAL_FILE_SELECTION,
-      pageUrl: 'file:///tmp/demo%20paper.pdf',
-      selectionText: 'Key quote from PDF',
+      pageUrl: 'file:///tmp/first%20paper.pdf',
+      selectionText: 'First quote',
     },
-    { id: 12, title: 'demo paper.pdf' },
+    { id: 12, title: 'first paper.pdf' },
+    deps
+  );
+  await handleContextMenuClick(
+    fakeExt,
     {
-      getSettings: async () => ({ lastNotebookId: '', lastNotebookTitle: '' }),
-      importUrl: async () => ({ ok: true }),
-      importClippedText: async () => ({ ok: true }),
-    }
+      menuItemId: CONTEXT_MENU_IDS.LOCAL_FILE_SELECTION,
+      pageUrl: 'file:///tmp/second.pdf',
+      selectionText: 'Second quote',
+    },
+    { id: 13, title: 'second.pdf' },
+    deps
   );
 
-  assert.equal(popupOpened, true);
-  assert.equal(saved?.gnc_pending_selection?.title, 'demo paper.pdf');
-  assert.equal(saved?.gnc_pending_selection?.selectionText, 'Key quote from PDF');
+  assert.equal(optionsOpened, true);
+  assert.deepEqual(sentMessages, [{ type: 'GNC_PENDING_LOCAL_SELECTION' }]);
+  assert.equal(store[PENDING_SELECTION_STORAGE_KEY].length, 2);
+
+  const first = await dequeuePendingSelection(fakeExt);
+  const second = await dequeuePendingSelection(fakeExt);
+  const empty = await dequeuePendingSelection(fakeExt);
+  assert.equal(first?.title, 'first paper.pdf');
+  assert.equal(first?.selectionText, 'First quote');
+  assert.equal(second?.title, 'second.pdf');
+  assert.equal(second?.selectionText, 'Second quote');
+  assert.equal(empty, null);
+  assert.equal(store[PENDING_SELECTION_STORAGE_KEY], undefined);
 });
