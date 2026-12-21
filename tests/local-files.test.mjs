@@ -448,3 +448,66 @@ test('runLocalFileImportBatch single mode leaves lastNotebookId empty when all u
   assert.equal(res.lastNotebookTitle, '');
   assert.equal(res.lastNotebookUrl, '');
 });
+
+test('saveSettingsIf serialized with saveSettings skips stale lastNotebookId writes after account switch', async () => {
+  const prevBrowser = globalThis.browser;
+  const store = {
+    bili2nlm_settings: {
+      apiMode: 'legacy',
+      googleAccountIndex: 0,
+      lastNotebookId: 'nb-old',
+      lastNotebookTitle: '旧笔记本',
+    },
+  };
+  let releaseFirstGet;
+  let firstGetBlocked = true;
+  globalThis.browser = {
+    storage: {
+      local: {
+        async get(key) {
+          if (firstGetBlocked) {
+            firstGetBlocked = false;
+            await new Promise((r) => {
+              releaseFirstGet = r;
+            });
+          }
+          return { [key]: store[key] ? { ...store[key] } : undefined };
+        },
+        async set(obj) {
+          for (const [k, v] of Object.entries(obj)) {
+            store[k] = { ...v };
+          }
+        },
+      },
+    },
+  };
+
+  try {
+    const { saveSettings, saveSettingsIf } = await import(`../bili2nlm/utils/storage.js?case=${Date.now()}`);
+    const { buildNotebookCacheKey } = await import('../bili2nlm/utils/import-jobs.js');
+
+    const switchPromise = saveSettings((cur) => ({
+      ...cur,
+      googleAccountIndex: 1,
+      lastNotebookId: '',
+      lastNotebookTitle: '',
+    }));
+    const staleWritePromise = saveSettingsIf(
+      { lastNotebookId: 'nb-stale', lastNotebookTitle: '旧账号本' },
+      (cur) => buildNotebookCacheKey(cur) === 'legacy:0'
+    );
+
+    await Promise.resolve();
+    releaseFirstGet();
+
+    const [switched, staleRes] = await Promise.all([switchPromise, staleWritePromise]);
+    assert.equal(switched.googleAccountIndex, 1);
+    assert.equal(staleRes.applied, false);
+    assert.equal(store.bili2nlm_settings.googleAccountIndex, 1);
+    assert.equal(store.bili2nlm_settings.lastNotebookId, '');
+    assert.equal(store.bili2nlm_settings.lastNotebookTitle, '');
+  } finally {
+    if (prevBrowser === undefined) delete globalThis.browser;
+    else globalThis.browser = prevBrowser;
+  }
+});

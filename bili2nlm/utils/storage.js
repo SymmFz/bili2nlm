@@ -121,18 +121,50 @@ export async function getSettings() {
   return normalizeSettings(result?.[STORAGE_KEY] || {});
 }
 
+let settingsWriteLock = Promise.resolve();
+
+function withSettingsLock(fn) {
+  const run = settingsWriteLock.then(fn, fn);
+  settingsWriteLock = run.catch(() => {});
+  return run;
+}
+
 /**
- * 保存并合并设置
- * @param {Partial<typeof DEFAULT_SETTINGS>} partial
+ * 保存并合并设置（串行化读改写，支持传入对象补丁或 updater 函数）
+ * @param {Partial<typeof DEFAULT_SETTINGS> | ((current: typeof DEFAULT_SETTINGS) => Partial<typeof DEFAULT_SETTINGS>)} partial
  * @returns {Promise<typeof DEFAULT_SETTINGS>}
  */
-export async function saveSettings(partial) {
-  const current = await getSettings();
-  const next = normalizeSettings({ ...current, ...partial });
-  if (ext?.storage?.local) {
-    await ext.storage.local.set({ [STORAGE_KEY]: next });
-  }
-  return next;
+export function saveSettings(partial) {
+  return withSettingsLock(async () => {
+    const current = await getSettings();
+    const patch = typeof partial === 'function' ? partial(current) : partial;
+    const next = normalizeSettings({ ...current, ...patch });
+    if (ext?.storage?.local) {
+      await ext.storage.local.set({ [STORAGE_KEY]: next });
+    }
+    return next;
+  });
+}
+
+/**
+ * 仅在当前持久化设置仍满足 shouldApply(current) 时原子写入补丁
+ * @param {Partial<typeof DEFAULT_SETTINGS> | ((current: typeof DEFAULT_SETTINGS) => Partial<typeof DEFAULT_SETTINGS>)} partial
+ * @param {(current: typeof DEFAULT_SETTINGS) => boolean} shouldApply
+ * @returns {Promise<{ applied: boolean, settings: typeof DEFAULT_SETTINGS }>}
+ */
+export function saveSettingsIf(partial, shouldApply) {
+  return withSettingsLock(async () => {
+    const current = await getSettings();
+    if (typeof shouldApply === 'function' && !shouldApply(current)) {
+      return { applied: false, settings: current };
+    }
+    const patch = typeof partial === 'function' ? partial(current) : partial;
+    const next = normalizeSettings({ ...current, ...patch });
+    if (ext?.storage?.local) {
+      await ext.storage.local.set({ [STORAGE_KEY]: next });
+    }
+    return { applied: true, settings: next };
+  });
 }
 
 /**

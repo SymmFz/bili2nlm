@@ -610,6 +610,7 @@ export function initClipTab({
     manualTextSubmitBtn.textContent = '导入中...';
     updateSubmitDisabled();
     showStatus('info', '正在导入文本笔记...');
+    let importedOk = false;
     try {
       const res = await ext.runtime.sendMessage({
         action: 'IMPORT_CLIPPED_TEXT',
@@ -624,12 +625,15 @@ export function initClipTab({
         return;
       }
       manualTextBodyEl.value = '';
+      manualTextTitleEl.value = '';
+      importedOk = true;
       recordCreatedNotebook(res.createdNotebook);
       showStatus('success', '已导入文本笔记', res.notebookUrl ? [createLinkAction(res.notebookUrl)] : []);
     } finally {
       state.busy = false;
       manualTextSubmitBtn.textContent = '导入文本笔记';
       updateSubmitDisabled();
+      if (importedOk) consumePendingLocalSelection();
     }
   });
 
@@ -671,7 +675,15 @@ export function initClipTab({
 
   let consumingSelection = false;
   async function consumePendingLocalSelection() {
-    if (consumingSelection || document.visibilityState === 'hidden' || !ext?.runtime?.sendMessage) return;
+    if (
+      consumingSelection ||
+      state.busy ||
+      document.visibilityState === 'hidden' ||
+      manualTextBodyEl.value.trim() ||
+      !ext?.runtime?.sendMessage
+    ) {
+      return;
+    }
     consumingSelection = true;
     try {
       const res = await ext.runtime.sendMessage({ action: 'CONSUME_PENDING_SELECTION' });

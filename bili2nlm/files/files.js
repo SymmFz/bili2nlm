@@ -23,32 +23,30 @@ import { getValidAuthContext } from '../utils/official-auth.js';
 import { STORAGE_KEY, getSettings } from '../utils/storage.js';
 
 const ext = globalThis.browser ?? globalThis.chrome;
+const $ = (id) => document.getElementById(id);
 
-const engineBadgeEl = document.getElementById('files-engine-badge');
-const openNlmLinkEl = document.getElementById('files-open-nlm-link');
-const permBannerEl = document.getElementById('files-permission-banner');
-const grantPermBtnEl = document.getElementById('files-grant-perm-btn');
-const hintBannerEl = document.getElementById('files-hint-banner');
-const hintTextEl = document.getElementById('files-hint-text');
-
-const dropzoneEl = document.getElementById('files-dropzone');
-const fileInputEl = document.getElementById('file-input');
-const skipNoticeEl = document.getElementById('files-skip-notice');
-
-const refreshBtnEl = document.getElementById('files-refresh-btn');
-const modeSingleBtnEl = document.getElementById('target-mode-single');
-const modePerFileBtnEl = document.getElementById('target-mode-per-file');
-const globalComboSlotEl = document.getElementById('global-combobox-slot');
-const perFileHintEl = document.getElementById('per-file-hint');
-
-const queueCardEl = document.getElementById('files-queue-card');
-const queueTitleEl = document.getElementById('files-queue-title');
-const clearBtnEl = document.getElementById('files-clear-btn');
-const queueListEl = document.getElementById('files-queue-list');
-const submitBtnEl = document.getElementById('files-submit-btn');
-const statusBoxEl = document.getElementById('files-status-box');
-const statusTextEl = document.getElementById('files-status-text');
-const statusActionsEl = document.getElementById('files-status-actions');
+const engineBadgeEl = $('files-engine-badge');
+const openNlmLinkEl = $('files-open-nlm-link');
+const permBannerEl = $('files-permission-banner');
+const grantPermBtnEl = $('files-grant-perm-btn');
+const hintBannerEl = $('files-hint-banner');
+const hintTextEl = $('files-hint-text');
+const dropzoneEl = $('files-dropzone');
+const fileInputEl = $('file-input');
+const skipNoticeEl = $('files-skip-notice');
+const refreshBtnEl = $('files-refresh-btn');
+const modeSingleBtnEl = $('target-mode-single');
+const modePerFileBtnEl = $('target-mode-per-file');
+const globalComboSlotEl = $('global-combobox-slot');
+const perFileHintEl = $('per-file-hint');
+const queueCardEl = $('files-queue-card');
+const queueTitleEl = $('files-queue-title');
+const clearBtnEl = $('files-clear-btn');
+const queueListEl = $('files-queue-list');
+const submitBtnEl = $('files-submit-btn');
+const statusBoxEl = $('files-status-box');
+const statusTextEl = $('files-status-text');
+const statusActionsEl = $('files-status-actions');
 
 fileInputEl.accept = LOCAL_FILE_ACCEPT;
 
@@ -56,6 +54,8 @@ const state = {
   settings: null,
   notebooks: [],
   notebooksLoading: false,
+  loadSeq: 0,
+  pendingSettingsRefresh: false,
   targetMode: 'single',
   globalTarget: {
     mode: 'existing',
@@ -235,6 +235,7 @@ function applySettingsContext(nextSettings) {
       item.resolvedNotebookTitle = '';
     }
     globalCombobox.setSelection({ mode: 'existing', notebookId: nextSettings.lastNotebookId || '' });
+    syncGlobalCombobox();
     return true;
   }
   return false;
@@ -250,6 +251,7 @@ function prependNotebookLocal(nb) {
 
 async function loadNotebooks(forceRefresh = false) {
   if (state.busy) return;
+  const seq = ++state.loadSeq;
   state.notebooksLoading = true;
   refreshBtnEl.disabled = true;
   syncGlobalCombobox();
@@ -257,26 +259,24 @@ async function loadNotebooks(forceRefresh = false) {
 
   try {
     const contextChanged = applySettingsContext(await getSettings());
+    if (seq !== state.loadSeq || state.busy) return;
     if (contextChanged) await checkNotebookPermissions();
-    const requestedKey = buildNotebookCacheKey(state.settings);
+    if (seq !== state.loadSeq || state.busy) return;
     const res = await ext.runtime.sendMessage({ action: 'LIST_NOTEBOOKS', forceRefresh });
+    if (seq !== state.loadSeq || state.busy) return;
     state.notebooksLoading = false;
-    if (state.busy) return;
     if (!res?.ok) {
       syncGlobalCombobox();
       if (contextChanged) renderQueue();
       updateSubmitState();
-      showStatus(
-        'error',
-        res?.errorMessage || '获取笔记本列表失败',
-        buildErrorActions(res, () => loadNotebooks(true))
-      );
+      showStatus('error', res?.errorMessage || '获取笔记本列表失败', buildErrorActions(res, () => loadNotebooks(true)));
       return;
     }
     let switched = contextChanged;
-    if (res.contextKey && res.contextKey !== requestedKey) {
+    const currentKey = buildNotebookCacheKey(state.settings);
+    if (res.contextKey && res.contextKey !== currentKey) {
       const fresh = await getSettings();
-      if (state.busy) return;
+      if (seq !== state.loadSeq || state.busy) return;
       if (buildNotebookCacheKey(fresh) !== res.contextKey) {
         syncGlobalCombobox();
         renderQueue();
@@ -288,39 +288,25 @@ async function loadNotebooks(forceRefresh = false) {
       }
       switched = applySettingsContext(fresh) || switched;
       await checkNotebookPermissions();
+      if (seq !== state.loadSeq || state.busy) return;
     }
     state.notebooks = res.notebooks || [];
-    if (!isOfficialApiMode(state.settings) && res.accountEmail) {
-      engineBadgeEl.textContent = res.accountEmail;
-    }
+    if (!isOfficialApiMode(state.settings) && res.accountEmail) engineBadgeEl.textContent = res.accountEmail;
     if (state.notebooks.length === 0 && state.globalTarget.mode === 'existing') {
-      globalCombobox.setSelection({
-        mode: 'new',
-        newNotebookTitle: state.items[0]?.stem || '新建笔记本',
-      });
-    } else if (
-      state.globalTarget.mode === 'existing' &&
-      !state.notebooks.some((n) => n.id === state.globalTarget.notebookId)
-    ) {
-      const hasLast =
-        state.settings?.lastNotebookId &&
-        state.notebooks.some((n) => n.id === state.settings.lastNotebookId);
-      globalCombobox.setSelection({
-        mode: 'existing',
-        notebookId: hasLast ? state.settings.lastNotebookId : state.notebooks[0]?.id || '',
-      });
+      globalCombobox.setSelection({ mode: 'new', newNotebookTitle: state.items[0]?.stem || '新建笔记本' });
+    } else if (state.globalTarget.mode === 'existing' && !state.notebooks.some((n) => n.id === state.globalTarget.notebookId)) {
+      const hasLast = state.settings?.lastNotebookId && state.notebooks.some((n) => n.id === state.settings.lastNotebookId);
+      globalCombobox.setSelection({ mode: 'existing', notebookId: hasLast ? state.settings.lastNotebookId : state.notebooks[0]?.id || '' });
     }
     syncGlobalCombobox();
     if (state.targetMode === 'per-file' || switched) renderQueue();
     updateSubmitState();
   } catch (err) {
+    if (seq !== state.loadSeq || state.busy) return;
     state.notebooksLoading = false;
-    if (state.busy) return;
     syncGlobalCombobox();
     updateSubmitState();
-    showStatus('error', err?.message || '获取笔记本列表失败', [
-      createBtnAction('重试', () => loadNotebooks(true)),
-    ]);
+    showStatus('error', err?.message || '获取笔记本列表失败', [createBtnAction('重试', () => loadNotebooks(true))]);
   }
 }
 
@@ -336,25 +322,16 @@ function updateSubmitState() {
   clearBtnEl.disabled = state.busy;
   modeSingleBtnEl.disabled = state.busy;
   modePerFileBtnEl.disabled = state.busy;
-
   const pendingItems = state.items.filter((i) => i.status === 'pending');
   const failedItems = state.items.filter((i) => i.status === 'error');
   const actionable = pendingItems.length + failedItems.length;
-
-  const canSingleTarget =
-    state.globalTarget.mode === 'new' || Boolean(state.globalTarget.notebookId);
+  const canSingleTarget = state.globalTarget.mode === 'new' || Boolean(state.globalTarget.notebookId);
   const targetReady = state.targetMode === 'per-file' || canSingleTarget;
-
-  submitBtnEl.disabled = state.busy || actionable === 0 || !targetReady;
-  if (state.busy) {
-    submitBtnEl.textContent = '上传中...';
-  } else if (actionable === 0 && hasItems) {
-    submitBtnEl.textContent = '全部已导入';
-  } else if (pendingItems.length === 0 && failedItems.length > 0) {
-    submitBtnEl.textContent = `重试失败项 (${failedItems.length})`;
-  } else {
-    submitBtnEl.textContent = `导入 ${actionable} 个文件`;
-  }
+  submitBtnEl.disabled = state.busy || state.notebooksLoading || actionable === 0 || !targetReady;
+  if (state.busy) submitBtnEl.textContent = '上传中...';
+  else if (actionable === 0 && hasItems) submitBtnEl.textContent = '全部已导入';
+  else if (pendingItems.length === 0 && failedItems.length > 0) submitBtnEl.textContent = `重试失败项 (${failedItems.length})`;
+  else submitBtnEl.textContent = `导入 ${actionable} 个文件`;
 }
 
 function setTargetMode(mode) {
@@ -553,7 +530,7 @@ function applyHintFilename(raw) {
 
 async function handleImport() {
   const batchItems = getActionableItems();
-  if (state.busy || batchItems.length === 0) return;
+  if (state.busy || state.notebooksLoading || batchItems.length === 0) return;
 
   state.busy = true;
   closeActiveRowPicker();
@@ -573,6 +550,7 @@ async function handleImport() {
       : '';
 
   let batchResult;
+  let deferredRefresh = false;
   try {
     const hasPerm = await checkNotebookPermissions();
     if (!hasPerm) {
@@ -629,12 +607,18 @@ async function handleImport() {
     return;
   } finally {
     state.busy = false;
+    if (state.pendingSettingsRefresh) {
+      state.pendingSettingsRefresh = false;
+      deferredRefresh = true;
+      loadNotebooks(false);
+    }
     renderQueue();
     updateSubmitState();
   }
 
   if (!batchResult) return;
   if (
+    !deferredRefresh &&
     batchResult.lastNotebookId &&
     state.settings &&
     buildNotebookCacheKey(state.settings) === buildNotebookCacheKey(importSettings)
@@ -655,22 +639,24 @@ async function handleImport() {
       })
       .catch(() => {});
   }
-  const currentTitleKey =
-    state.globalTarget.mode === 'new'
-      ? normalizeNotebookTitleKey(state.globalTarget.newNotebookTitle || batchItems[0]?.stem || '新建笔记本')
-      : '';
-  if (
-    batchMode === 'single' &&
-    batchResult.failedCount === 0 &&
-    capturedTitleKey &&
-    state.singleCreatedNotebook?.titleKey === capturedTitleKey &&
-    currentTitleKey === capturedTitleKey
-  ) {
-    globalCombobox.setSelection({ mode: 'existing', notebookId: state.singleCreatedNotebook.id });
-    state.singleCreatedNotebook = null;
+  if (!deferredRefresh) {
+    const currentTitleKey =
+      state.globalTarget.mode === 'new'
+        ? normalizeNotebookTitleKey(state.globalTarget.newNotebookTitle || batchItems[0]?.stem || '新建笔记本')
+        : '';
+    if (
+      batchMode === 'single' &&
+      batchResult.failedCount === 0 &&
+      capturedTitleKey &&
+      state.singleCreatedNotebook?.titleKey === capturedTitleKey &&
+      currentTitleKey === capturedTitleKey
+    ) {
+      globalCombobox.setSelection({ mode: 'existing', notebookId: state.singleCreatedNotebook.id });
+      state.singleCreatedNotebook = null;
+    }
+    syncGlobalCombobox();
+    updateSubmitState();
   }
-  syncGlobalCombobox();
-  updateSubmitState();
 
   if (batchResult.succeeded > 0 && batchResult.failedCount === 0) {
     const actions = batchResult.lastNotebookUrl ? [createLinkAction(batchResult.lastNotebookUrl)] : [];
@@ -694,11 +680,14 @@ async function init() {
     if (msg?.type === 'GNC_LOCAL_FILE_HINT') applyHintFilename(msg.hintFilename);
   });
   ext.storage?.onChanged?.addListener((changes, area) => {
-    if (area !== 'local' || state.busy || !changes?.[STORAGE_KEY]?.newValue) return;
+    if (area !== 'local' || !changes?.[STORAGE_KEY]?.newValue) return;
     const next = changes[STORAGE_KEY].newValue;
-    if (state.settings && buildNotebookCacheKey(next) !== buildNotebookCacheKey(state.settings)) {
-      loadNotebooks(false);
+    if (!state.settings || buildNotebookCacheKey(next) === buildNotebookCacheKey(state.settings)) return;
+    if (state.busy) {
+      state.pendingSettingsRefresh = true;
+      return;
     }
+    loadNotebooks(false);
   });
 
   globalCombobox.setSelection({ mode: 'existing', notebookId: state.settings.lastNotebookId || '' });

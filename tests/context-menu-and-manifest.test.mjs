@@ -279,3 +279,57 @@ test('handleContextMenuClick queues local_selection drafts FIFO, prunes expired 
   assert.equal(empty, null);
   assert.equal(store[PENDING_SELECTION_STORAGE_KEY], undefined);
 });
+
+test('handleContextMenuClick local_selection quick mode passes expectedContextKey for legacy and official modes', async () => {
+  const captured = [];
+  const fakeExt = { action: { setBadgeText() {}, setBadgeBackgroundColor() {} } };
+
+  await handleContextMenuClick(
+    fakeExt,
+    {
+      menuItemId: CONTEXT_MENU_IDS.LOCAL_FILE_SELECTION,
+      pageUrl: 'file:///tmp/notes.pdf',
+      selectionText: 'Legacy snippet',
+    },
+    { id: 21, title: 'notes.pdf' },
+    {
+      getSettings: async () => ({
+        apiMode: 'legacy',
+        googleAccountIndex: 2,
+        lastNotebookId: 'nb-l2',
+        lastNotebookTitle: '笔记本 L2',
+      }),
+      importUrl: async () => ({ ok: true }),
+      importClippedText: async (payload) => {
+        captured.push(payload);
+        return { ok: true };
+      },
+    }
+  );
+
+  await handleContextMenuClick(
+    fakeExt,
+    {
+      menuItemId: CONTEXT_MENU_IDS.LOCAL_FILE_SELECTION,
+      pageUrl: 'file:///tmp/notes.pdf',
+      selectionText: 'Official snippet',
+    },
+    { id: 22, title: 'notes.pdf' },
+    {
+      getSettings: async () => ({
+        apiMode: 'official',
+        gcpProjectId: 'proj-alpha',
+        lastNotebookId: 'nb-o1',
+        lastNotebookTitle: '官方本',
+      }),
+      importUrl: async () => ({ ok: true }),
+      importClippedText: async (payload) => {
+        captured.push(payload);
+        return { ok: true };
+      },
+    }
+  );
+
+  assert.equal(captured[0]?.expectedContextKey, 'legacy:2');
+  assert.equal(captured[1]?.expectedContextKey, 'official:proj-alpha');
+});

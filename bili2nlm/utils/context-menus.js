@@ -2,6 +2,7 @@
  * 右键双路径菜单注册、动态标题刷新与按需脚本注入调度模块
  */
 
+import { buildNotebookCacheKey } from './import-jobs.js';
 import { parseLocalFileUrl } from './local-files.js';
 import { getNotebookHomeUrlForSettings } from './notebook-provider.js';
 import {
@@ -353,6 +354,7 @@ export async function handleContextMenuClick(ext, info, tab, { getSettings, impo
         mode: 'existing',
         notebookId: settings.lastNotebookId,
         notebookTitle: settings.lastNotebookTitle,
+        expectedContextKey: buildNotebookCacheKey(settings),
       });
       flashActionBadge(ext, res?.ok ? '✓' : '!', res?.ok ? '#137333' : '#b3261e');
     } catch {
