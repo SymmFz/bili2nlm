@@ -22,7 +22,13 @@
       </header>
 
       <section id="permission-banner" class="permission-banner hidden">
-        <p class="perm-text">需要网站访问权限以正常导入</p>
+        <div class="perm-main">
+          <svg class="ui-icon perm-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 8v4M12 16h.01" />
+          </svg>
+          <p class="perm-text">需要网站访问权限以正常导入</p>
+        </div>
         <button id="grant-perm-btn" type="button" class="perm-btn">授权</button>
       </section>
 
@@ -45,7 +51,12 @@
         <div class="card compact-card">
           <div class="section-head">
             <span class="label-title">目标笔记本</span>
-            <button id="clip-refresh-btn" type="button" class="mini-icon-btn" title="刷新笔记本列表">↻</button>
+            <button id="clip-refresh-btn" type="button" class="mini-icon-btn" title="刷新笔记本列表" aria-label="刷新笔记本列表">
+              <svg class="ui-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8" />
+                <path d="M21 3v5h-5" />
+              </svg>
+            </button>
           </div>
 
           <div id="clip-notebook-combobox-slot"></div>
@@ -53,13 +64,21 @@
           <button id="clip-submit-btn" type="button" class="clip-primary-btn">导入当前页</button>
 
           <div id="clip-status-box" class="clip-status hidden">
-            <span id="clip-status-text"></span>
+            <div class="clip-status-row">
+              <span id="clip-status-icon" class="clip-status-icon" aria-hidden="true"></span>
+              <span id="clip-status-text" class="clip-status-text"></span>
+            </div>
             <div id="clip-status-actions" class="clip-status-actions"></div>
           </div>
         </div>
 
         <details id="manual-clip-details" class="manual-card">
-          <summary class="manual-summary">手动输入或批量导入</summary>
+          <summary class="manual-summary">
+            <span>手动输入或批量导入</span>
+            <svg class="ui-icon summary-chevron" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </summary>
           <div class="guide-body">
             <div class="segmented-row">
               <button id="manual-tab-text" type="button" class="seg-btn active">文本笔记</button>
@@ -89,7 +108,7 @@
               <span class="label-title">保留字幕时间戳</span>
               <span class="label-desc">B 站字幕每行附带时间点，关闭则输出纯段落</span>
             </div>
-            <input id="include-timestamps" type="checkbox" class="checkbox" />
+            <input id="include-timestamps" type="checkbox" role="switch" class="checkbox" />
           </label>
 
           <label class="toggle-row" for="include-ai-summary">
@@ -97,7 +116,7 @@
               <span class="label-title">附带 B 站官方 AI 总结</span>
               <span class="label-desc">有 AI 总结时一并写入字幕顶部</span>
             </div>
-            <input id="include-ai-summary" type="checkbox" class="checkbox" />
+            <input id="include-ai-summary" type="checkbox" role="switch" class="checkbox" />
           </label>
 
           <label class="toggle-row" for="compact-trigger">
@@ -105,7 +124,7 @@
               <span class="label-title">工具栏紧凑图标</span>
               <span class="label-desc">隐藏 B 站 / YouTube 视频下方按钮文字，仅保留图标</span>
             </div>
-            <input id="compact-trigger" type="checkbox" class="checkbox" />
+            <input id="compact-trigger" type="checkbox" role="switch" class="checkbox" />
           </label>
 
           <label class="toggle-row" for="auto-fallback-url-md">
@@ -113,7 +132,7 @@
               <span class="label-title">链接不可抓取时自动改传正文</span>
               <span class="label-desc">遇登录墙或反爬限制时，自动提取页面正文上传</span>
             </div>
-            <input id="auto-fallback-url-md" type="checkbox" class="checkbox" />
+            <input id="auto-fallback-url-md" type="checkbox" role="switch" class="checkbox" />
           </label>
         </section>
 
@@ -172,11 +191,16 @@
                 <span class="label-title">等待官方索引完成</span>
                 <span class="label-desc">确认入库后再提示成功，关闭则立即返回</span>
               </div>
-              <input id="wait-source-active" type="checkbox" class="checkbox" />
+              <input id="wait-source-active" type="checkbox" role="switch" class="checkbox" />
             </label>
 
             <details id="official-setup-guide" class="setup-guide">
-              <summary class="guide-summary">OAuth 配置说明与手动 Token</summary>
+              <summary class="guide-summary">
+                <span>OAuth 配置说明与手动 Token</span>
+                <svg class="ui-icon summary-chevron" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </summary>
               <div class="guide-body">
                 <div class="field-group">
                   <span class="label-desc">重定向 URI（填入 GCP OAuth 客户端）</span>
@@ -206,7 +230,12 @@
       <footer class="footer">
         <span id="save-status" class="save-status">已保存</span>
         <a id="open-nlm-link" class="nlm-link" href="https://notebook.google.com/" target="_blank" rel="noopener noreferrer">
-          打开 Gemini Notebook ↗
+          <span>打开 Gemini Notebook</span>
+          <svg class="ui-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M15 3h6v6" />
+            <path d="M10 14 21 3" />
+            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+          </svg>
         </a>
       </footer>
     </main>
