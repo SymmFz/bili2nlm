@@ -133,31 +133,36 @@
     }
   }
 
-  function createSearchIcon() {
+  function createSvg(specs, size = 14, className = '') {
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('class', 'nb-combo-icon');
-    svg.setAttribute('width', '13');
-    svg.setAttribute('height', '13');
+    if (className) svg.setAttribute('class', className);
+    svg.setAttribute('width', String(size));
+    svg.setAttribute('height', String(size));
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('fill', 'none');
     svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', '2.2');
+    svg.setAttribute('stroke-width', '1.8');
     svg.setAttribute('stroke-linecap', 'round');
     svg.setAttribute('stroke-linejoin', 'round');
     svg.setAttribute('aria-hidden', 'true');
-    const circle = document.createElementNS(ns, 'circle');
-    circle.setAttribute('cx', '11');
-    circle.setAttribute('cy', '11');
-    circle.setAttribute('r', '7');
-    const line = document.createElementNS(ns, 'line');
-    line.setAttribute('x1', '20');
-    line.setAttribute('y1', '20');
-    line.setAttribute('x2', '16.65');
-    line.setAttribute('y2', '16.65');
-    svg.appendChild(circle);
-    svg.appendChild(line);
+    for (const [tag, attrs] of specs) {
+      const node = document.createElementNS(ns, tag);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+      svg.appendChild(node);
+    }
     return svg;
+  }
+
+  function createSearchIcon() {
+    return createSvg(
+      [
+        ['circle', { cx: 11, cy: 11, r: 7 }],
+        ['line', { x1: 20, y1: 20, x2: 16.65, y2: 16.65 }],
+      ],
+      14,
+      'nb-combo-icon'
+    );
   }
 
   function createNotebookCombobox({ onChange, onSubmit, onOpenChange } = {}) {
@@ -200,7 +205,7 @@
     toggleBtn.type = 'button';
     toggleBtn.className = 'nb-combo-toggle';
     toggleBtn.setAttribute('aria-label', '展开或收起笔记本列表');
-    toggleBtn.textContent = '▾';
+    toggleBtn.appendChild(createSvg([['path', { d: 'm6 9 6 6 6-6' }]], 12));
 
     control.appendChild(searchIcon);
     control.appendChild(chip);
@@ -211,7 +216,10 @@
     newBtn.type = 'button';
     newBtn.className = 'nb-combo-new-btn';
     newBtn.setAttribute('aria-pressed', 'false');
-    newBtn.textContent = '+ 新建';
+    newBtn.appendChild(createSvg([['path', { d: 'M12 5v14M5 12h14' }]], 12));
+    const newBtnLabel = document.createElement('span');
+    newBtnLabel.textContent = '新建';
+    newBtn.appendChild(newBtnLabel);
 
     controlRow.appendChild(control);
     controlRow.appendChild(newBtn);
@@ -406,7 +414,7 @@
           if (isSelected) {
             const check = document.createElement('span');
             check.className = 'nb-combo-check';
-            check.textContent = '✓';
+            check.appendChild(createSvg([['path', { d: 'M20 6 9 17l-5-5' }]], 12));
             meta.appendChild(check);
           }
 
@@ -429,7 +437,7 @@
         if (state.activeIndex === createIdx) createBtn.classList.add('is-active');
         const plus = document.createElement('span');
         plus.className = 'nb-combo-plus';
-        plus.textContent = '+';
+        plus.appendChild(createSvg([['path', { d: 'M12 5v14M5 12h14' }]], 13));
         const label = document.createElement('span');
         label.className = 'nb-combo-create-text';
         label.textContent = `新建「${vm.createOption.title}」`;

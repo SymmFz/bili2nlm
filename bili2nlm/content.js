@@ -300,29 +300,32 @@
   }
 
   function buildBilibiliOptionsSlot() {
-    const tsLabel = document.createElement('label');
-    tsLabel.className = 'checkbox-label';
-    tsCheckbox = document.createElement('input');
-    tsCheckbox.type = 'checkbox';
-    tsCheckbox.checked = true;
-    const tsSpan = document.createElement('span');
-    tsSpan.textContent = '保留时间戳';
-    tsLabel.appendChild(tsCheckbox);
-    tsLabel.appendChild(tsSpan);
+    function createOptionChip(labelText, checked) {
+      const label = document.createElement('label');
+      label.className = 'checkbox-label';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.checked = checked;
+      const check = document.createElement('span');
+      check.className = 'checkbox-check';
+      check.setAttribute('aria-hidden', 'true');
+      check.appendChild(styles.createIcon('check', 12));
+      const text = document.createElement('span');
+      text.textContent = labelText;
+      label.appendChild(input);
+      label.appendChild(check);
+      label.appendChild(text);
+      return { label, input };
+    }
 
-    const aiLabel = document.createElement('label');
-    aiLabel.className = 'checkbox-label';
-    aiCheckbox = document.createElement('input');
-    aiCheckbox.type = 'checkbox';
-    aiCheckbox.checked = true;
-    const aiSpan = document.createElement('span');
-    aiSpan.textContent = '附带 AI 总结';
-    aiLabel.appendChild(aiCheckbox);
-    aiLabel.appendChild(aiSpan);
+    const ts = createOptionChip('保留时间戳', true);
+    tsCheckbox = ts.input;
+    const ai = createOptionChip('附带 AI 总结', true);
+    aiCheckbox = ai.input;
 
     panelCtrl.optionsSlot.classList.remove('hidden');
-    panelCtrl.optionsSlot.appendChild(tsLabel);
-    panelCtrl.optionsSlot.appendChild(aiLabel);
+    panelCtrl.optionsSlot.appendChild(ts.label);
+    panelCtrl.optionsSlot.appendChild(ai.label);
 
     tsCheckbox.addEventListener('change', (e) => {
       state.includeTimestamps = Boolean(e.target.checked);

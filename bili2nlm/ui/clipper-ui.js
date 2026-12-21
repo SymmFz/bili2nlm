@@ -204,12 +204,14 @@
     refreshBtn.type = 'button';
     refreshBtn.className = 'icon-btn';
     refreshBtn.title = '刷新笔记本列表';
-    refreshBtn.textContent = '↻';
+    refreshBtn.setAttribute('aria-label', '刷新笔记本列表');
+    refreshBtn.appendChild(styles.createIcon('refresh', 14));
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'icon-btn';
     closeBtn.title = '关闭面板';
-    closeBtn.textContent = '✕';
+    closeBtn.setAttribute('aria-label', '关闭面板');
+    closeBtn.appendChild(styles.createIcon('close', 14));
     headerActions.appendChild(refreshBtn);
     headerActions.appendChild(closeBtn);
     header.appendChild(titleWrap);
@@ -255,10 +257,18 @@
 
     const statusBox = document.createElement('div');
     statusBox.className = 'status-box';
+    const statusRow = document.createElement('div');
+    statusRow.className = 'status-row';
+    const statusIcon = document.createElement('span');
+    statusIcon.className = 'status-icon';
+    statusIcon.setAttribute('aria-hidden', 'true');
     const statusText = document.createElement('div');
+    statusText.className = 'status-text';
+    statusRow.appendChild(statusIcon);
+    statusRow.appendChild(statusText);
     const statusActions = document.createElement('div');
     statusActions.className = 'status-actions';
-    statusBox.appendChild(statusText);
+    statusBox.appendChild(statusRow);
     statusBox.appendChild(statusActions);
 
     panel.appendChild(header);
@@ -308,6 +318,7 @@
           : '开始导入';
 
       clearEl(statusActions);
+      clearEl(statusIcon);
       statusBox.className = 'status-box';
 
       if (state.statusPhase === 'idle') {
@@ -316,6 +327,7 @@
       }
 
       statusBox.classList.add('visible');
+      statusIcon.appendChild(styles.createIcon(state.statusPhase, 14));
       if (state.statusPhase === 'info') {
         statusBox.classList.add('info');
         statusText.textContent = state.statusMessage;
@@ -328,7 +340,10 @@
           link.href = state.resultNotebookUrl;
           link.target = '_blank';
           link.rel = 'noopener noreferrer';
-          link.textContent = '打开笔记本 ↗';
+          const linkText = document.createElement('span');
+          linkText.textContent = '打开笔记本';
+          link.appendChild(linkText);
+          link.appendChild(styles.createIcon('external', 12));
           statusActions.appendChild(link);
         }
       } else if (state.statusPhase === 'warn') {
@@ -373,7 +388,10 @@
           loginLink.href = state.notebookHomeUrl;
           loginLink.target = '_blank';
           loginLink.rel = 'noopener noreferrer';
-          loginLink.textContent = '登录 Gemini Notebook';
+          const loginText = document.createElement('span');
+          loginText.textContent = '登录 Gemini Notebook';
+          loginLink.appendChild(loginText);
+          loginLink.appendChild(styles.createIcon('external', 12));
           statusActions.appendChild(loginLink);
         }
 
@@ -605,6 +623,12 @@
     clearEl(box);
     box.className = `toast ${phase}`;
 
+    const iconSpan = document.createElement('span');
+    iconSpan.className = 'toast-icon';
+    iconSpan.setAttribute('aria-hidden', 'true');
+    iconSpan.appendChild(styles.createIcon(phase, 14));
+    box.appendChild(iconSpan);
+
     const msgSpan = document.createElement('span');
     msgSpan.className = 'toast-msg';
     msgSpan.textContent = message;
@@ -617,7 +641,10 @@
       link.href = linkUrl;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
-      link.textContent = actionLabel || '打开笔记本 ↗';
+      const linkText = document.createElement('span');
+      linkText.textContent = String(actionLabel || '打开笔记本').replace(/\s*↗$/, '');
+      link.appendChild(linkText);
+      link.appendChild(styles.createIcon('external', 12));
       box.appendChild(link);
     } else if (actionCommand && actionLabel) {
       const actBtn = document.createElement('button');
@@ -633,7 +660,8 @@
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'toast-close';
-    closeBtn.textContent = '✕';
+    closeBtn.setAttribute('aria-label', '关闭通知');
+    closeBtn.appendChild(styles.createIcon('close', 14));
     closeBtn.addEventListener('click', () => {
       clearTimeout(toastHideTimer);
       host.remove();
