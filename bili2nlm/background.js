@@ -20,9 +20,20 @@ import {
 } from './utils/notebook-provider.js';
 import { NotebookLMError, clearTokenCache } from './utils/notebooklm.js';
 import { clearOfficialAuth, getAuthStatusSummary, getOAuthRedirectUri, saveManualToken, startOAuthLogin } from './utils/official-auth.js';
-import { dequeuePendingSelection, dispatchToTabClipper, extractPageFromTab, handleContextMenuClick, syncContextMenus } from './utils/context-menus.js';
-import { getSettings, mergeSettingsPatch, normalizeAccountIndex, saveAccountEmail, saveLastOAuthError, saveSettings, saveSettingsIf } from './utils/storage.js';
-import { buildNotebookCacheKey, createBackgroundJobCoordinator, createNotebookListCache } from './utils/import-jobs.js';
+import { dispatchToTabClipper, extractPageFromTab, handleContextMenuClick, syncContextMenus } from './utils/context-menus.js';
+import {
+  getSettings,
+  mergeSettingsPatch,
+  normalizeAccountIndex,
+  saveAccountEmail,
+  saveLastOAuthError,
+  saveSettings,
+} from './utils/storage.js';
+import {
+  buildNotebookCacheKey,
+  createBackgroundJobCoordinator,
+  createNotebookListCache,
+} from './utils/import-jobs.js';
 import { classifyUrl, formatClippedPageDocument, parseBatchUrls } from './utils/web-clipper.js';
 
 const ext = globalThis.browser ?? globalThis.chrome;
@@ -102,21 +113,16 @@ async function resolveTargetNotebook(message, settings, accountIndex, fallbackNe
   };
 }
 
-function isSenderPage(sender, relPath) {
-  const url = ext?.runtime?.getURL?.(relPath) || '';
-  const s = typeof sender?.url === 'string' ? sender.url : '';
-  return !url || s === url || s.startsWith(`${url}?`) || s.startsWith(`${url}#`);
-}
-
-async function recordLastNotebook(notebookId, notebookTitle, expectedContextKey = '') {
+async function recordLastNotebook(notebookId, notebookTitle) {
   const cleanId = String(notebookId || '').trim();
+  const cleanTitle = String(notebookTitle || '').trim();
   if (!cleanId) return;
-  const resolvedTitle = String(notebookTitle || '').trim() || cleanId;
-  const { applied } = await saveSettingsIf(
-    { lastNotebookId: cleanId, lastNotebookTitle: resolvedTitle },
-    (cur) => !expectedContextKey || buildNotebookCacheKey(cur) === expectedContextKey
-  );
-  if (applied) await syncContextMenus(ext, resolvedTitle);
+  const resolvedTitle = cleanTitle || cleanId;
+  await saveSettings({
+    lastNotebookId: cleanId,
+    lastNotebookTitle: resolvedTitle,
+  });
+  await syncContextMenus(ext, resolvedTitle);
 }
 
 async function prepareContext(message, originsSelector = getNotebookOriginsForSettings, hintPrefix = '') {
@@ -197,16 +203,20 @@ async function handleMessage(message, sender = null) {
     }
 
     case 'SAVE_SETTINGS': {
-      let accountSwitched = false;
-      let menuTitleChanged = false;
-      const saved = await saveSettings((prev) => {
-        const res = mergeSettingsPatch(prev, message?.settings || {});
-        accountSwitched = res.accountSwitched;
-        menuTitleChanged = res.menuTitleChanged;
-        return res.next;
-      });
-      if (accountSwitched) { clearTokenCache(); notebookListCache.clear(); }
-      if (menuTitleChanged) await syncContextMenus(ext, saved.lastNotebookTitle);
+      const prev = await getSettings();
+      const { next, accountSwitched, menuTitleChanged } = mergeSettingsPatch(
+        prev,
+        message?.settings || {}
+      );
+      if (accountSwitched) {
+        clearTokenCache();
+        notebookListCache.clear();
+      }
+
+      const saved = await saveSettings(next);
+      if (menuTitleChanged) {
+        await syncContextMenus(ext, saved.lastNotebookTitle);
+      }
       const [corePerms, authStatus] = await Promise.all([
         checkHostPermissions(getRequiredOriginsForSettings(saved)),
         getAuthStatusSummary(saved),
@@ -305,9 +315,6 @@ async function handleMessage(message, sender = null) {
     }
 
     case 'RECORD_LOCAL_IMPORT': {
-      if (!isSenderPage(sender, 'files/files.html')) {
-        return { ok: false, errorCode: 'FORBIDDEN', errorMessage: '仅本地文件导入页可记录导入结果。' };
-      }
       if (message.apiMode !== 'official' && message.apiMode !== 'legacy') {
         return { ok: false, errorCode: 'VALIDATION', errorMessage: '缺少导入上下文。' };
       }
@@ -320,16 +327,10 @@ async function handleMessage(message, sender = null) {
       if (originKey === currentKey) {
         const createdList = Array.isArray(message.createdNotebooks) ? message.createdNotebooks : [];
         for (const nb of createdList) notebookListCache.prependNotebook(currentKey, nb);
-        await recordLastNotebook(message.lastNotebookId, message.lastNotebookTitle, originKey);
+        await recordLastNotebook(message.lastNotebookId, message.lastNotebookTitle);
       }
       return { ok: true };
     }
-
-    case 'CONSUME_PENDING_SELECTION':
-      if (!isSenderPage(sender, 'popup/popup.html')) {
-        return { ok: false, errorCode: 'FORBIDDEN', errorMessage: '仅扩展弹窗或设置页可读取选中文本。' };
-      }
-      return { ok: true, pending: await dequeuePendingSelection(ext) };
 
     case 'EXTRACT_TAB_ARTICLE': {
       try {
@@ -442,7 +443,6 @@ async function handleMessage(message, sender = null) {
       const payload = {
         ok: true,
         ...result,
-        contextKey: cacheKey,
         accountFallbackToDefault,
         notebookHomeUrl: getNotebookHomeUrlForSettings(settings, accountIndex),
       };
@@ -620,9 +620,6 @@ async function handleMessage(message, sender = null) {
       return jobCoordinator.runTracked(message, sender, async () => {
         const { settings, accountIndex, permErr } = await prepareContext(message);
         if (permErr) return permErr;
-        if (message.expectedContextKey && buildNotebookCacheKey(settings, accountIndex) !== message.expectedContextKey) {
-          return { ok: false, errorCode: 'CONTEXT_CHANGED', errorMessage: '账号或模式已变更，请重试剪藏。' };
-        }
 
         let extractedArticle = null;
         if (message.extractFromTab && typeof message.tabId === 'number') {

@@ -2,7 +2,6 @@
  * 右键双路径菜单注册、动态标题刷新与按需脚本注入调度模块
  */
 
-import { buildNotebookCacheKey } from './import-jobs.js';
 import { parseLocalFileUrl } from './local-files.js';
 import { getNotebookHomeUrlForSettings } from './notebook-provider.js';
 import {
@@ -25,70 +24,10 @@ const PAGE_CLIPPER_FILES = [
   'ui/page-clipper.js',
 ];
 
-export const PENDING_SELECTION_STORAGE_KEY = 'gnc_pending_selections';
-export const PENDING_SELECTION_TTL_MS = 60 * 1000;
-const MAX_PENDING_SELECTIONS = 5;
+export const PENDING_SELECTION_STORAGE_KEY = 'gnc_pending_selection';
 
 let menuSyncQueue = Promise.resolve();
-let pendingSelectionLock = Promise.resolve();
 let badgeResetTimer = null;
-
-function withPendingSelectionLock(fn) {
-  const run = pendingSelectionLock.then(fn, fn);
-  pendingSelectionLock = run.catch(() => {});
-  return run;
-}
-
-function readValidPendingSelections(rawList, now) {
-  if (!Array.isArray(rawList)) return [];
-  return rawList.filter(
-    (entry) =>
-      entry &&
-      typeof entry.selectionText === 'string' &&
-      entry.selectionText.length > 0 &&
-      (!entry.createdAt || now - entry.createdAt <= PENDING_SELECTION_TTL_MS)
-  );
-}
-
-/**
- * 将本地文件选中文本草稿串行追加至 FIFO 队列（自动淘汰过期项并限制容量）
- */
-export function enqueuePendingSelection(ext, { title, selectionText }, now = Date.now()) {
-  if (!ext?.storage?.local || !selectionText) return Promise.resolve(null);
-  return withPendingSelectionLock(async () => {
-    const res = await ext.storage.local.get(PENDING_SELECTION_STORAGE_KEY);
-    const list = readValidPendingSelections(res?.[PENDING_SELECTION_STORAGE_KEY], now);
-    const entry = {
-      id: `${now}-${Math.random().toString(36).slice(2, 8)}`,
-      title: String(title || '本地文件摘录'),
-      selectionText: String(selectionText),
-      createdAt: now,
-    };
-    const next = [...list, entry].slice(-MAX_PENDING_SELECTIONS);
-    await ext.storage.local.set({ [PENDING_SELECTION_STORAGE_KEY]: next });
-    return entry;
-  });
-}
-
-/**
- * 从 FIFO 队列串行取出最早的有效本地文件选中文本草稿
- */
-export function dequeuePendingSelection(ext, now = Date.now()) {
-  if (!ext?.storage?.local) return Promise.resolve(null);
-  return withPendingSelectionLock(async () => {
-    const res = await ext.storage.local.get(PENDING_SELECTION_STORAGE_KEY);
-    const list = readValidPendingSelections(res?.[PENDING_SELECTION_STORAGE_KEY], now);
-    const next = list.shift() || null;
-    if (list.length > 0) {
-      await ext.storage.local.set({ [PENDING_SELECTION_STORAGE_KEY]: list });
-    } else if (ext.storage.local.remove) {
-      await ext.storage.local.remove(PENDING_SELECTION_STORAGE_KEY);
-    } else {
-      await ext.storage.local.set({ [PENDING_SELECTION_STORAGE_KEY]: [] });
-    }
-    return next;
-  });
-}
 
 /**
  * 打开或复用独立本地文件导入标签页（零额外权限）
@@ -331,7 +270,11 @@ export async function handleContextMenuClick(ext, info, tab, { getSettings, impo
     const title = localFile?.filename || pageTitle || '本地文件摘录';
     const selectionText = info.selectionText || '';
     if (route.mode === 'picker') {
-      await enqueuePendingSelection(ext, { title, selectionText }).catch(() => {});
+      if (ext?.storage?.local) {
+        await ext.storage.local
+          .set({ [PENDING_SELECTION_STORAGE_KEY]: { title, selectionText, createdAt: Date.now() } })
+          .catch(() => {});
+      }
       try {
         if (ext?.action?.openPopup) {
           await ext.action.openPopup();
@@ -342,7 +285,6 @@ export async function handleContextMenuClick(ext, info, tab, { getSettings, impo
       }
       if (ext?.runtime?.openOptionsPage) {
         await ext.runtime.openOptionsPage().catch(() => {});
-        ext.runtime.sendMessage?.({ type: 'GNC_PENDING_LOCAL_SELECTION' })?.catch?.(() => {});
       }
       return;
     }
@@ -354,7 +296,6 @@ export async function handleContextMenuClick(ext, info, tab, { getSettings, impo
         mode: 'existing',
         notebookId: settings.lastNotebookId,
         notebookTitle: settings.lastNotebookTitle,
-        expectedContextKey: buildNotebookCacheKey(settings),
       });
       flashActionBadge(ext, res?.ok ? '✓' : '!', res?.ok ? '#137333' : '#b3261e');
     } catch {

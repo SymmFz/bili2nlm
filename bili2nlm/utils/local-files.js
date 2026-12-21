@@ -78,32 +78,23 @@ export function extractFilenameStem(filename) {
 /**
  * 清洗待上传文件名（保留合法扩展名，超长时优先保留扩展名）
  * @param {string} rawName
- * @param {string} [fallbackExt]
+ * @param {number} [maxLength]
  * @returns {string}
  */
-export function sanitizeUploadFilename(rawName, fallbackExt = '', maxLength = 120) {
-  const cleaned = String(rawName || '')
-    .replace(/[\\/:*?"<>|]/g, '_')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const normalizedFallback = fallbackExt
-    ? (fallbackExt.startsWith('.') ? fallbackExt : `.${fallbackExt}`).toLowerCase()
-    : '';
-  const base = cleaned || '本地文件';
+export function sanitizeUploadFilename(rawName, maxLength = 120) {
+  const base =
+    String(rawName || '')
+      .replace(/[\\/:*?"<>|]/g, '_')
+      .replace(/\s+/g, ' ')
+      .trim() || '本地文件';
+  if (base.length <= maxLength) return base;
   const currentExt = getFileExtension(base);
-  const fullExt = currentExt ? `.${currentExt}` : normalizedFallback;
-  const withExt =
-    !currentExt && normalizedFallback && !base.toLowerCase().endsWith(normalizedFallback)
-      ? `${base}${normalizedFallback}`
-      : base;
-
-  if (withExt.length <= maxLength) return withExt;
+  const fullExt = currentExt ? `.${currentExt}` : '';
   if (fullExt && fullExt.length < 20) {
-    const stemMax = maxLength - fullExt.length;
-    const stem = withExt.slice(0, withExt.length - fullExt.length).slice(0, stemMax).trim();
+    const stem = base.slice(0, base.length - fullExt.length).slice(0, maxLength - fullExt.length).trim();
     return `${stem || 'file'}${fullExt}`;
   }
-  return withExt.slice(0, maxLength);
+  return base.slice(0, maxLength);
 }
 
 /**
@@ -275,6 +266,27 @@ export async function runLocalFileImportBatch({
     if (key) createdByTitleKey.set(key, nb);
     onNotebookCreated?.(nb);
   };
+  const buildSummary = () => ({
+    ok: succeeded > 0,
+    total: items.length,
+    succeeded,
+    failedCount,
+    lastNotebookId,
+    lastNotebookTitle,
+    lastNotebookUrl,
+    createdNotebooks,
+    lastError,
+    results,
+  });
+  const failAll = (serialized) => {
+    lastError = serialized;
+    for (const item of items) {
+      failedCount += 1;
+      onItemUpdate?.(item.id, { status: 'error', ...serialized });
+      results.push({ id: item.id, ok: false, ...serialized });
+    }
+    return buildSummary();
+  };
 
   if (targetMode === 'single') {
     let targetId = '';
@@ -297,48 +309,14 @@ export async function runLocalFileImportBatch({
           targetUrl = created.url || '';
           rememberCreated(created, normalizeNotebookTitleKey(title));
         } catch (err) {
-          const serialized = serializeBatchError(err);
-          for (const item of items) {
-            failedCount += 1;
-            onItemUpdate?.(item.id, { status: 'error', ...serialized });
-            results.push({ id: item.id, ok: false, ...serialized });
-          }
-          return {
-            ok: false,
-            total: items.length,
-            succeeded: 0,
-            failedCount,
-            lastNotebookId: '',
-            lastNotebookTitle: '',
-            lastNotebookUrl: '',
-            createdNotebooks,
-            lastError: serialized,
-            results,
-          };
+          return failAll(serializeBatchError(err));
         }
       }
     } else {
       targetId = String(globalTarget.notebookId || '').trim();
       targetTitle = String(globalTarget.notebookTitle || '').trim() || targetId;
       if (!targetId) {
-        const serialized = { errorCode: 'VALIDATION', errorMessage: '请先选择目标笔记本。', details: {} };
-        for (const item of items) {
-          failedCount += 1;
-          onItemUpdate?.(item.id, { status: 'error', ...serialized });
-          results.push({ id: item.id, ok: false, ...serialized });
-        }
-        return {
-          ok: false,
-          total: items.length,
-          succeeded: 0,
-          failedCount,
-          lastNotebookId: '',
-          lastNotebookTitle: '',
-          lastNotebookUrl: '',
-          createdNotebooks,
-          lastError: serialized,
-          results,
-        };
+        return failAll({ errorCode: 'VALIDATION', errorMessage: '请先选择目标笔记本。', details: {} });
       }
     }
 
@@ -374,18 +352,7 @@ export async function runLocalFileImportBatch({
       }
     }
 
-    return {
-      ok: succeeded > 0,
-      total: items.length,
-      succeeded,
-      failedCount,
-      lastNotebookId,
-      lastNotebookTitle,
-      lastNotebookUrl,
-      createdNotebooks,
-      lastError,
-      results,
-    };
+    return buildSummary();
   }
 
   // per-file 模式（支持单行覆盖已有笔记本、同名标题去重复用及重试复用已建笔记本）
@@ -499,16 +466,5 @@ export async function runLocalFileImportBatch({
     }
   }
 
-  return {
-    ok: succeeded > 0,
-    total: items.length,
-    succeeded,
-    failedCount,
-    lastNotebookId,
-    lastNotebookTitle,
-    lastNotebookUrl,
-    createdNotebooks,
-    lastError,
-    results,
-  };
+  return buildSummary();
 }

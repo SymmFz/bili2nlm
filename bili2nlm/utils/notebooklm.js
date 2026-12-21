@@ -647,7 +647,7 @@ export async function uploadFileSource(
       `文件超过单文件 200 MiB 上限（当前 ${(byteLength / 1024 / 1024).toFixed(1)} MB）`
     );
   }
-  const filename = sanitizeUploadFilename(sourceFilename, '', maxFilenameLength);
+  const filename = sanitizeUploadFilename(sourceFilename, maxFilenameLength);
   const { data: regData, tokens } = await callRpc(
     RPC_IDS.ADD_SOURCE_FILE,
     buildRegisterFileSourceParams(filename, notebookId),

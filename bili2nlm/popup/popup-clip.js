@@ -610,7 +610,6 @@ export function initClipTab({
     manualTextSubmitBtn.textContent = '导入中...';
     updateSubmitDisabled();
     showStatus('info', '正在导入文本笔记...');
-    let importedOk = false;
     try {
       const res = await ext.runtime.sendMessage({
         action: 'IMPORT_CLIPPED_TEXT',
@@ -626,14 +625,12 @@ export function initClipTab({
       }
       manualTextBodyEl.value = '';
       manualTextTitleEl.value = '';
-      importedOk = true;
       recordCreatedNotebook(res.createdNotebook);
       showStatus('success', '已导入文本笔记', res.notebookUrl ? [createLinkAction(res.notebookUrl)] : []);
     } finally {
       state.busy = false;
       manualTextSubmitBtn.textContent = '导入文本笔记';
       updateSubmitDisabled();
-      if (importedOk) consumePendingLocalSelection();
     }
   });
 
@@ -673,31 +670,22 @@ export function initClipTab({
     }
   });
 
-  let consumingSelection = false;
   async function consumePendingLocalSelection() {
-    if (
-      consumingSelection ||
-      state.busy ||
-      document.visibilityState === 'hidden' ||
-      manualTextBodyEl.value.trim() ||
-      !ext?.runtime?.sendMessage
-    ) {
-      return;
-    }
-    consumingSelection = true;
+    if (!ext?.storage?.local || manualTextBodyEl.value.trim()) return;
     try {
-      const res = await ext.runtime.sendMessage({ action: 'CONSUME_PENDING_SELECTION' });
-      const pending = res?.ok ? res.pending : null;
+      const res = await ext.storage.local.get('gnc_pending_selection');
+      const pending = res?.gnc_pending_selection;
       if (!pending?.selectionText) return;
+      await ext.storage.local.remove('gnc_pending_selection');
+      if (pending.createdAt && Date.now() - pending.createdAt > 60 * 1000) return;
+      if (manualTextBodyEl.value.trim()) return;
       manualDetailsEl.open = true;
       manualTabTextBtn.click();
       manualTextTitleEl.value = String(pending.title || '本地文件摘录').trim();
       manualTextBodyEl.value = String(pending.selectionText || '');
       showJobStatus('info', '已填入选中文本，选择目标笔记本后点击「导入文本笔记」。', [], true);
     } catch {
-      // 忽略消息通道异常
-    } finally {
-      consumingSelection = false;
+      // 忽略存储读取异常
     }
   }
 
@@ -711,15 +699,6 @@ export function initClipTab({
   syncEngineBadge(initialSettings);
   detectActiveTab();
   consumePendingLocalSelection();
-  window.addEventListener('focus', () => consumePendingLocalSelection());
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') consumePendingLocalSelection();
-  });
-  ext.runtime?.onMessage?.addListener((msg) => {
-    if (msg?.type === 'GNC_PENDING_LOCAL_SELECTION' && document.visibilityState !== 'hidden') {
-      consumePendingLocalSelection();
-    }
-  });
   if (autoLoadNotebooks) {
     loadNotebooks(false);
   }

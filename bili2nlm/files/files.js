@@ -19,8 +19,7 @@ import {
   uploadFileSourceByMode,
 } from '../utils/notebook-provider.js';
 import { buildNotebookCacheKey } from '../utils/import-jobs.js';
-import { getValidAuthContext } from '../utils/official-auth.js';
-import { STORAGE_KEY, getSettings } from '../utils/storage.js';
+import { getSettings } from '../utils/storage.js';
 
 const ext = globalThis.browser ?? globalThis.chrome;
 const $ = (id) => document.getElementById(id);
@@ -54,8 +53,6 @@ const state = {
   settings: null,
   notebooks: [],
   notebooksLoading: false,
-  loadSeq: 0,
-  pendingSettingsRefresh: false,
   targetMode: 'single',
   globalTarget: {
     mode: 'existing',
@@ -67,7 +64,6 @@ const state = {
   items: [],
   nextItemId: 1,
   activePickerItemId: null,
-  activeRowPicker: null,
   busy: false,
 };
 
@@ -202,7 +198,6 @@ async function requestNotebookPermissions() {
 
 function closeActiveRowPicker() {
   state.activePickerItemId = null;
-  state.activeRowPicker = null;
 }
 
 function syncGlobalCombobox() {
@@ -250,45 +245,19 @@ function prependNotebookLocal(nb) {
 }
 
 async function loadNotebooks(forceRefresh = false) {
-  if (state.busy) return;
-  const seq = ++state.loadSeq;
+  if (state.busy || state.notebooksLoading) return;
   state.notebooksLoading = true;
-  refreshBtnEl.disabled = true;
   syncGlobalCombobox();
   updateSubmitState();
+  let contextChanged = false;
 
   try {
-    const contextChanged = applySettingsContext(await getSettings());
-    if (seq !== state.loadSeq || state.busy) return;
+    contextChanged = applySettingsContext(await getSettings());
     if (contextChanged) await checkNotebookPermissions();
-    if (seq !== state.loadSeq || state.busy) return;
     const res = await ext.runtime.sendMessage({ action: 'LIST_NOTEBOOKS', forceRefresh });
-    if (seq !== state.loadSeq || state.busy) return;
-    state.notebooksLoading = false;
     if (!res?.ok) {
-      syncGlobalCombobox();
-      if (contextChanged) renderQueue();
-      updateSubmitState();
       showStatus('error', res?.errorMessage || '获取笔记本列表失败', buildErrorActions(res, () => loadNotebooks(true)));
       return;
-    }
-    let switched = contextChanged;
-    const currentKey = buildNotebookCacheKey(state.settings);
-    if (res.contextKey && res.contextKey !== currentKey) {
-      const fresh = await getSettings();
-      if (seq !== state.loadSeq || state.busy) return;
-      if (buildNotebookCacheKey(fresh) !== res.contextKey) {
-        syncGlobalCombobox();
-        renderQueue();
-        updateSubmitState();
-        showStatus('warn', '账号或模式已变更，请刷新笔记本列表后再导入。', [
-          createBtnAction('刷新', () => loadNotebooks(true)),
-        ]);
-        return;
-      }
-      switched = applySettingsContext(fresh) || switched;
-      await checkNotebookPermissions();
-      if (seq !== state.loadSeq || state.busy) return;
     }
     state.notebooks = res.notebooks || [];
     if (!isOfficialApiMode(state.settings) && res.accountEmail) engineBadgeEl.textContent = res.accountEmail;
@@ -298,15 +267,13 @@ async function loadNotebooks(forceRefresh = false) {
       const hasLast = state.settings?.lastNotebookId && state.notebooks.some((n) => n.id === state.settings.lastNotebookId);
       globalCombobox.setSelection({ mode: 'existing', notebookId: hasLast ? state.settings.lastNotebookId : state.notebooks[0]?.id || '' });
     }
-    syncGlobalCombobox();
-    if (state.targetMode === 'per-file' || switched) renderQueue();
-    updateSubmitState();
   } catch (err) {
-    if (seq !== state.loadSeq || state.busy) return;
+    showStatus('error', err?.message || '获取笔记本列表失败', [createBtnAction('重试', () => loadNotebooks(true))]);
+  } finally {
     state.notebooksLoading = false;
     syncGlobalCombobox();
+    if (state.targetMode === 'per-file' || contextChanged) renderQueue();
     updateSubmitState();
-    showStatus('error', err?.message || '获取笔记本列表失败', [createBtnAction('重试', () => loadNotebooks(true))]);
   }
 }
 
@@ -388,7 +355,6 @@ function mountRowPicker(item, containerEl) {
       notebookId: item.targetOverride.notebookId,
     });
   }
-  state.activeRowPicker = picker;
   containerEl.appendChild(picker.el);
 }
 
@@ -550,7 +516,6 @@ async function handleImport() {
       : '';
 
   let batchResult;
-  let deferredRefresh = false;
   try {
     const hasPerm = await checkNotebookPermissions();
     if (!hasPerm) {
@@ -560,9 +525,6 @@ async function handleImport() {
       return;
     }
 
-    const batchAuthContext = isOfficialApiMode(importSettings)
-      ? await getValidAuthContext(importSettings)
-      : undefined;
     const seedItems = state.items.filter(
       (i) => i.status === 'success' && i.resolvedNotebookId && i.targetOverride?.kind !== 'existing'
     );
@@ -572,12 +534,11 @@ async function handleImport() {
       seedItems,
       targetMode: batchMode,
       globalTarget: { ...capturedTarget, createdNotebookId: cachedCreatedId },
-      createNotebook: (title) => createNotebookByMode(title, importSettings, { authContext: batchAuthContext }),
+      createNotebook: (title) => createNotebookByMode(title, importSettings),
       uploadFile: async (notebookId, item) => {
         const buffer = await item.file.arrayBuffer();
         return uploadFileSourceByMode(notebookId, item.filename, buffer, importSettings, {
           mimeType: item.mimeType,
-          authContext: batchAuthContext,
           waitForActive: false,
         });
       },
@@ -607,22 +568,12 @@ async function handleImport() {
     return;
   } finally {
     state.busy = false;
-    if (state.pendingSettingsRefresh) {
-      state.pendingSettingsRefresh = false;
-      deferredRefresh = true;
-      loadNotebooks(false);
-    }
     renderQueue();
     updateSubmitState();
   }
 
   if (!batchResult) return;
-  if (
-    !deferredRefresh &&
-    batchResult.lastNotebookId &&
-    state.settings &&
-    buildNotebookCacheKey(state.settings) === buildNotebookCacheKey(importSettings)
-  ) {
+  if (batchResult.lastNotebookId && state.settings) {
     state.settings.lastNotebookId = batchResult.lastNotebookId;
     state.settings.lastNotebookTitle = batchResult.lastNotebookTitle || batchResult.lastNotebookId;
   }
@@ -639,24 +590,22 @@ async function handleImport() {
       })
       .catch(() => {});
   }
-  if (!deferredRefresh) {
-    const currentTitleKey =
-      state.globalTarget.mode === 'new'
-        ? normalizeNotebookTitleKey(state.globalTarget.newNotebookTitle || batchItems[0]?.stem || '新建笔记本')
-        : '';
-    if (
-      batchMode === 'single' &&
-      batchResult.failedCount === 0 &&
-      capturedTitleKey &&
-      state.singleCreatedNotebook?.titleKey === capturedTitleKey &&
-      currentTitleKey === capturedTitleKey
-    ) {
-      globalCombobox.setSelection({ mode: 'existing', notebookId: state.singleCreatedNotebook.id });
-      state.singleCreatedNotebook = null;
-    }
-    syncGlobalCombobox();
-    updateSubmitState();
+  const currentTitleKey =
+    state.globalTarget.mode === 'new'
+      ? normalizeNotebookTitleKey(state.globalTarget.newNotebookTitle || batchItems[0]?.stem || '新建笔记本')
+      : '';
+  if (
+    batchMode === 'single' &&
+    batchResult.failedCount === 0 &&
+    capturedTitleKey &&
+    state.singleCreatedNotebook?.titleKey === capturedTitleKey &&
+    currentTitleKey === capturedTitleKey
+  ) {
+    globalCombobox.setSelection({ mode: 'existing', notebookId: state.singleCreatedNotebook.id });
+    state.singleCreatedNotebook = null;
   }
+  syncGlobalCombobox();
+  updateSubmitState();
 
   if (batchResult.succeeded > 0 && batchResult.failedCount === 0) {
     const actions = batchResult.lastNotebookUrl ? [createLinkAction(batchResult.lastNotebookUrl)] : [];
@@ -679,21 +628,10 @@ async function init() {
   ext.runtime?.onMessage?.addListener((msg) => {
     if (msg?.type === 'GNC_LOCAL_FILE_HINT') applyHintFilename(msg.hintFilename);
   });
-  ext.storage?.onChanged?.addListener((changes, area) => {
-    if (area !== 'local' || !changes?.[STORAGE_KEY]?.newValue) return;
-    const next = changes[STORAGE_KEY].newValue;
-    if (!state.settings || buildNotebookCacheKey(next) === buildNotebookCacheKey(state.settings)) return;
-    if (state.busy) {
-      state.pendingSettingsRefresh = true;
-      return;
-    }
-    loadNotebooks(false);
-  });
 
   globalCombobox.setSelection({ mode: 'existing', notebookId: state.settings.lastNotebookId || '' });
   await checkNotebookPermissions();
   await loadNotebooks(false);
-  updateSubmitState();
 
   grantPermBtnEl.addEventListener('click', requestNotebookPermissions);
   refreshBtnEl.addEventListener('click', () => { hideStatus(); loadNotebooks(true); });

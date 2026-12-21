@@ -4,11 +4,8 @@ import test from 'node:test';
 
 import {
   PENDING_SELECTION_STORAGE_KEY,
-  PENDING_SELECTION_TTL_MS,
   buildContextMenuSpecs,
-  dequeuePendingSelection,
   dispatchToTabClipper,
-  enqueuePendingSelection,
   extractPageFromTab,
   handleContextMenuClick,
   openLocalFileImporter,
@@ -197,22 +194,15 @@ test('openLocalFileImporter focuses existing importer tab without reloading URL 
   });
 });
 
-test('handleContextMenuClick queues local_selection drafts FIFO, prunes expired entries, and notifies openOptionsPage fallback', async () => {
-  const store = {};
-  const sentMessages = [];
+test('handleContextMenuClick persists pending selection and falls back to openOptionsPage when openPopup fails', async () => {
+  let saved = null;
   let popupCalls = 0;
   let optionsOpened = false;
   const fakeExt = {
     storage: {
       local: {
-        async get(key) {
-          return { [key]: store[key] };
-        },
         async set(obj) {
-          Object.assign(store, obj);
-        },
-        async remove(key) {
-          delete store[key];
+          saved = obj;
         },
       },
     },
@@ -226,18 +216,8 @@ test('handleContextMenuClick queues local_selection drafts FIFO, prunes expired 
       async openOptionsPage() {
         optionsOpened = true;
       },
-      async sendMessage(msg) {
-        sentMessages.push(msg);
-      },
     },
   };
-
-  await enqueuePendingSelection(
-    fakeExt,
-    { title: 'stale.pdf', selectionText: 'expired quote' },
-    Date.now() - PENDING_SELECTION_TTL_MS - 1000
-  );
-
   const deps = {
     getSettings: async () => ({ lastNotebookId: '', lastNotebookTitle: '' }),
     importUrl: async () => ({ ok: true }),
@@ -246,90 +226,20 @@ test('handleContextMenuClick queues local_selection drafts FIFO, prunes expired 
 
   await handleContextMenuClick(
     fakeExt,
-    {
-      menuItemId: CONTEXT_MENU_IDS.LOCAL_FILE_SELECTION,
-      pageUrl: 'file:///tmp/first%20paper.pdf',
-      selectionText: 'First quote',
-    },
-    { id: 12, title: 'first paper.pdf' },
+    { menuItemId: CONTEXT_MENU_IDS.LOCAL_FILE_SELECTION, pageUrl: 'file:///tmp/demo%20paper.pdf', selectionText: 'First quote' },
+    { id: 12, title: 'demo paper.pdf' },
     deps
   );
+  assert.equal(popupCalls, 1);
+  assert.equal(saved?.[PENDING_SELECTION_STORAGE_KEY]?.title, 'demo paper.pdf');
+  assert.equal(saved?.[PENDING_SELECTION_STORAGE_KEY]?.selectionText, 'First quote');
+
   await handleContextMenuClick(
     fakeExt,
-    {
-      menuItemId: CONTEXT_MENU_IDS.LOCAL_FILE_SELECTION,
-      pageUrl: 'file:///tmp/second.pdf',
-      selectionText: 'Second quote',
-    },
+    { menuItemId: CONTEXT_MENU_IDS.LOCAL_FILE_SELECTION, pageUrl: 'file:///tmp/second.pdf', selectionText: 'Second quote' },
     { id: 13, title: 'second.pdf' },
     deps
   );
-
   assert.equal(optionsOpened, true);
-  assert.deepEqual(sentMessages, [{ type: 'GNC_PENDING_LOCAL_SELECTION' }]);
-  assert.equal(store[PENDING_SELECTION_STORAGE_KEY].length, 2);
-
-  const first = await dequeuePendingSelection(fakeExt);
-  const second = await dequeuePendingSelection(fakeExt);
-  const empty = await dequeuePendingSelection(fakeExt);
-  assert.equal(first?.title, 'first paper.pdf');
-  assert.equal(first?.selectionText, 'First quote');
-  assert.equal(second?.title, 'second.pdf');
-  assert.equal(second?.selectionText, 'Second quote');
-  assert.equal(empty, null);
-  assert.equal(store[PENDING_SELECTION_STORAGE_KEY], undefined);
-});
-
-test('handleContextMenuClick local_selection quick mode passes expectedContextKey for legacy and official modes', async () => {
-  const captured = [];
-  const fakeExt = { action: { setBadgeText() {}, setBadgeBackgroundColor() {} } };
-
-  await handleContextMenuClick(
-    fakeExt,
-    {
-      menuItemId: CONTEXT_MENU_IDS.LOCAL_FILE_SELECTION,
-      pageUrl: 'file:///tmp/notes.pdf',
-      selectionText: 'Legacy snippet',
-    },
-    { id: 21, title: 'notes.pdf' },
-    {
-      getSettings: async () => ({
-        apiMode: 'legacy',
-        googleAccountIndex: 2,
-        lastNotebookId: 'nb-l2',
-        lastNotebookTitle: '笔记本 L2',
-      }),
-      importUrl: async () => ({ ok: true }),
-      importClippedText: async (payload) => {
-        captured.push(payload);
-        return { ok: true };
-      },
-    }
-  );
-
-  await handleContextMenuClick(
-    fakeExt,
-    {
-      menuItemId: CONTEXT_MENU_IDS.LOCAL_FILE_SELECTION,
-      pageUrl: 'file:///tmp/notes.pdf',
-      selectionText: 'Official snippet',
-    },
-    { id: 22, title: 'notes.pdf' },
-    {
-      getSettings: async () => ({
-        apiMode: 'official',
-        gcpProjectId: 'proj-alpha',
-        lastNotebookId: 'nb-o1',
-        lastNotebookTitle: '官方本',
-      }),
-      importUrl: async () => ({ ok: true }),
-      importClippedText: async (payload) => {
-        captured.push(payload);
-        return { ok: true };
-      },
-    }
-  );
-
-  assert.equal(captured[0]?.expectedContextKey, 'legacy:2');
-  assert.equal(captured[1]?.expectedContextKey, 'official:proj-alpha');
+  assert.equal(saved?.[PENDING_SELECTION_STORAGE_KEY]?.selectionText, 'Second quote');
 });
