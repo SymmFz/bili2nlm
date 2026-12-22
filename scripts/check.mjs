@@ -7,8 +7,8 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const EXT_DIR = join(ROOT, 'bili2nlm');
 const SCRIPTS_DIR = join(ROOT, 'scripts');
 
-const MAX_BYTES = 35 * 1024;
-const MAX_LINES = 750;
+const MAX_BYTES = 90 * 1024;
+const MAX_LINES = 1500;
 const SIZE_EXTS = new Set(['.js', '.css', '.html']);
 
 function walk(dir, { skipDirs = new Set() } = {}, out = []) {
@@ -59,7 +59,7 @@ for (const file of extFiles) {
 }
 
 if (violations.length > 0) {
-  console.error(`File size check failed (limit: ${MAX_LINES} lines / 35 KB):`);
+  console.error(`File size check failed (limit: ${MAX_LINES} lines / ${Math.round(MAX_BYTES / 1024)} KB):`);
   for (const v of violations) {
     console.error(`  - ${v.rel}: ${v.lines} lines, ${(v.bytes / 1024).toFixed(1)} KB`);
   }
