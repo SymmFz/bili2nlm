@@ -91,6 +91,6 @@ Single Source of Truth for the **Gemini Notebook Clipper (`bili2nlm`)** Firefox 
 
 | Component | Production Files |
 | :--- | :--- |
-| Popup tokens, segmented tabs, `34×20px` pill switch (`.checkbox[role="switch"]`), cards, drawers, status banners | `bili2nlm/popup/popup.html`, `bili2nlm/popup/popup.css`, `bili2nlm/popup/popup-clip.js` |
+| Popup tokens, segmented tabs, `34×20px` pill switch (`.checkbox[role="switch"]`), cards, drawers, status banners | `bili2nlm/popup/popup.html`, `bili2nlm/popup/popup.css`, `bili2nlm/popup/popup.js`, `bili2nlm/ui/extension-ui.js` |
 | Shadow DOM tokens (Light & Dark), triggers, progress fill/ring, popover panel, checkable option chips, toast | `bili2nlm/ui/overlay-styles.js`, `bili2nlm/ui/clipper-ui.js` |
 | Searchable notebook combobox with `最近` pill, highlighted matches, and sticky `新建` footer | `bili2nlm/ui/notebook-combobox.js` |

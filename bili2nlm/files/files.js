@@ -18,7 +18,15 @@ import {
   isOfficialApiMode,
   uploadFileSourceByMode,
 } from '../utils/notebook-provider.js';
-import { createUiIcon } from '../popup/popup-clip.js';
+import {
+  buildErrorActions as buildSharedErrorActions,
+  clearEl,
+  createBtnAction,
+  createEl,
+  createLinkAction,
+  createUiIcon,
+  renderStatusBox,
+} from '../ui/extension-ui.js';
 import { buildNotebookCacheKey } from '../utils/import-jobs.js';
 import { getSettings } from '../utils/storage.js';
 
@@ -48,6 +56,13 @@ const statusBoxEl = $('files-status-box');
 const statusIconEl = $('files-status-icon');
 const statusTextEl = $('files-status-text');
 const statusActionsEl = $('files-status-actions');
+
+const statusEls = {
+  boxEl: statusBoxEl,
+  iconEl: statusIconEl,
+  textEl: statusTextEl,
+  actionsEl: statusActionsEl,
+};
 
 fileInputEl.accept = LOCAL_FILE_ACCEPT;
 
@@ -89,75 +104,24 @@ const globalCombobox = globalThis.__GNC_NOTEBOOK_COMBOBOX__.createNotebookCombob
 });
 globalComboSlotEl.appendChild(globalCombobox.el);
 
-function clearEl(el) {
-  while (el.firstChild) el.removeChild(el.firstChild);
-}
-
-function createEl(tag, className = '', text = '') {
-  const el = document.createElement(tag);
-  if (className) el.className = className;
-  if (text) el.textContent = text;
-  return el;
-}
-
 function showStatus(phase, message, actions = []) {
-  statusBoxEl.className = `clip-status ${phase}`;
-  if (statusIconEl) {
-    clearEl(statusIconEl);
-    statusIconEl.appendChild(createUiIcon(phase, 14));
-  }
-  statusTextEl.textContent = message;
-  clearEl(statusActionsEl);
-  for (const act of actions) statusActionsEl.appendChild(act);
-  statusBoxEl.classList.remove('hidden');
+  renderStatusBox(statusEls, phase, message, actions);
 }
 
 function hideStatus() {
   statusBoxEl.classList.add('hidden');
 }
 
-function createLinkAction(url, text = '打开笔记本') {
-  const a = createEl('a', 'clip-link');
-  a.href = url;
-  a.target = '_blank';
-  a.rel = 'noopener noreferrer';
-  a.append(createEl('span', '', String(text || '打开笔记本').replace(/\s*↗$/, '')), createUiIcon('external', 12));
-  return a;
-}
-
-function createBtnAction(text, onClick, className = 'btn-mini') {
-  const btn = createEl('button', className, text);
-  btn.type = 'button';
-  btn.addEventListener('click', onClick);
-  return btn;
-}
-
 function buildErrorActions(errInfo, retryFn) {
-  const isOfficial = isOfficialApiMode(state.settings);
-  const code = errInfo?.errorCode || '';
-  const actions = [];
-  if (code === 'PERMISSION_REQUIRED') {
-    actions.push(createBtnAction('授权', () => requestNotebookPermissions()));
-  } else if (!isOfficial && (code === 'AUTH_REQUIRED' || code === 'PAGE_DRIFT')) {
-    actions.push(
-      createLinkAction(
-        errInfo?.notebookHomeUrl || getNotebookHomeUrlForSettings(state.settings),
-        '登录 Gemini Notebook'
-      )
-    );
-  } else if (
-    code === 'CONFIG_REQUIRED' ||
-    code === 'PERMISSION_DENIED' ||
-    (isOfficial && code === 'AUTH_REQUIRED')
-  ) {
-    actions.push(
-      createBtnAction('前往设置', () => {
-        ext.runtime.sendMessage({ action: 'OPEN_OPTIONS' }).catch(() => {});
-      })
-    );
-  }
-  if (retryFn) actions.push(createBtnAction('重试', retryFn));
-  return actions;
+  return buildSharedErrorActions({
+    errInfo,
+    settings: state.settings,
+    onRequestPermission: requestNotebookPermissions,
+    onOpenSettings: () => {
+      ext.runtime.sendMessage({ action: 'OPEN_OPTIONS' }).catch(() => {});
+    },
+    retryFn,
+  });
 }
 
 function syncHeader() {
@@ -273,10 +237,20 @@ async function loadNotebooks(forceRefresh = false) {
     }
     if (statusBoxEl.classList.contains('error')) hideStatus();
     if (state.notebooks.length === 0 && state.globalTarget.mode === 'existing') {
-      globalCombobox.setSelection({ mode: 'new', newNotebookTitle: state.items[0]?.stem || '新建笔记本' });
-    } else if (state.globalTarget.mode === 'existing' && !state.notebooks.some((n) => n.id === state.globalTarget.notebookId)) {
-      const hasLast = state.settings?.lastNotebookId && state.notebooks.some((n) => n.id === state.settings.lastNotebookId);
-      globalCombobox.setSelection({ mode: 'existing', notebookId: hasLast ? state.settings.lastNotebookId : state.notebooks[0]?.id || '' });
+      globalCombobox.setSelection({
+        mode: 'new',
+        newNotebookTitle: state.items[0]?.stem || '新建笔记本',
+      });
+    } else if (
+      state.globalTarget.mode === 'existing' &&
+      !state.notebooks.some((n) => n.id === state.globalTarget.notebookId)
+    ) {
+      const lastId = state.settings?.lastNotebookId;
+      const hasLast = lastId && state.notebooks.some((n) => n.id === lastId);
+      globalCombobox.setSelection({
+        mode: 'existing',
+        notebookId: hasLast ? lastId : state.notebooks[0]?.id || '',
+      });
     }
   } catch (err) {
     showStatus('error', err?.message || '获取笔记本列表失败', [createBtnAction('重试', () => loadNotebooks(true))]);
@@ -629,26 +603,41 @@ async function handleImport() {
 
   if (batchResult.succeeded > 0 && batchResult.failedCount === 0) {
     const actions = batchResult.lastNotebookUrl ? [createLinkAction(batchResult.lastNotebookUrl)] : [];
-    const suffix = batchMode === 'per-file' && batchResult.createdNotebooks.length > 0
-      ? `（新建 ${batchResult.createdNotebooks.length} 个笔记本）` : '';
+    const suffix =
+      batchMode === 'per-file' && batchResult.createdNotebooks.length > 0
+        ? `（新建 ${batchResult.createdNotebooks.length} 个笔记本）`
+        : '';
     showStatus('success', `已导入 ${batchResult.succeeded} 个文件${suffix}，后台解析中`, actions);
   } else if (batchResult.succeeded > 0) {
     const actions = batchResult.lastNotebookUrl ? [createLinkAction(batchResult.lastNotebookUrl)] : [];
     actions.push(createBtnAction('重试失败项', handleImport));
-    showStatus('warn', `已导入 ${batchResult.succeeded}/${batchResult.total} 个文件，失败 ${batchResult.failedCount} 个`, actions);
+    showStatus(
+      'warn',
+      `已导入 ${batchResult.succeeded}/${batchResult.total} 个文件，失败 ${batchResult.failedCount} 个`,
+      actions
+    );
   } else {
-    showStatus('error', batchResult.lastError?.errorMessage || '导入失败', buildErrorActions(batchResult.lastError, handleImport));
+    showStatus(
+      'error',
+      batchResult.lastError?.errorMessage || '导入失败',
+      buildErrorActions(batchResult.lastError, handleImport)
+    );
   }
 }
 
 async function init() {
   applyHintFilename(new URLSearchParams(window.location.search).get('hint'));
   ext.runtime?.onMessage?.addListener((msg) => {
-    if (msg?.type === 'GNC_LOCAL_FILE_HINT') applyHintFilename(msg.hintFilename);
+    if (msg?.type === 'GNC_LOCAL_FILE_HINT') {
+      applyHintFilename(msg.hintFilename);
+    }
   });
 
   grantPermBtnEl.addEventListener('click', requestNotebookPermissions);
-  refreshBtnEl.addEventListener('click', () => { hideStatus(); loadNotebooks(true); });
+  refreshBtnEl.addEventListener('click', () => {
+    hideStatus();
+    loadNotebooks(true);
+  });
   modeSingleBtnEl.addEventListener('click', () => setTargetMode('single'));
   modePerFileBtnEl.addEventListener('click', () => setTargetMode('per-file'));
   submitBtnEl.addEventListener('click', handleImport);
@@ -663,23 +652,39 @@ async function init() {
     updateSubmitState();
   });
 
-  dropzoneEl.addEventListener('click', (e) => { if (e.target !== fileInputEl) fileInputEl.click(); });
+  dropzoneEl.addEventListener('click', (e) => {
+    if (e.target !== fileInputEl) {
+      fileInputEl.click();
+    }
+  });
   dropzoneEl.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInputEl.click(); }
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      fileInputEl.click();
+    }
   });
   for (const evt of ['dragenter', 'dragover']) {
-    dropzoneEl.addEventListener(evt, (e) => { e.preventDefault(); dropzoneEl.classList.add('is-dragover'); });
+    dropzoneEl.addEventListener(evt, (e) => {
+      e.preventDefault();
+      dropzoneEl.classList.add('is-dragover');
+    });
   }
   dropzoneEl.addEventListener('dragleave', (e) => {
-    if (!dropzoneEl.contains(e.relatedTarget)) dropzoneEl.classList.remove('is-dragover');
+    if (!dropzoneEl.contains(e.relatedTarget)) {
+      dropzoneEl.classList.remove('is-dragover');
+    }
   });
   dropzoneEl.addEventListener('drop', (e) => {
     e.preventDefault();
     dropzoneEl.classList.remove('is-dragover');
-    if (e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files);
+    if (e.dataTransfer?.files?.length) {
+      addFiles(e.dataTransfer.files);
+    }
   });
   fileInputEl.addEventListener('change', () => {
-    if (fileInputEl.files?.length) addFiles(fileInputEl.files);
+    if (fileInputEl.files?.length) {
+      addFiles(fileInputEl.files);
+    }
     fileInputEl.value = '';
   });
 
