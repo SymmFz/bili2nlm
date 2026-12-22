@@ -18,6 +18,7 @@ import {
   isOfficialApiMode,
   uploadFileSourceByMode,
 } from '../utils/notebook-provider.js';
+import { createUiIcon } from '../popup/popup-clip.js';
 import { buildNotebookCacheKey } from '../utils/import-jobs.js';
 import { getSettings } from '../utils/storage.js';
 
@@ -44,6 +45,7 @@ const clearBtnEl = $('files-clear-btn');
 const queueListEl = $('files-queue-list');
 const submitBtnEl = $('files-submit-btn');
 const statusBoxEl = $('files-status-box');
+const statusIconEl = $('files-status-icon');
 const statusTextEl = $('files-status-text');
 const statusActionsEl = $('files-status-actions');
 
@@ -100,6 +102,10 @@ function createEl(tag, className = '', text = '') {
 
 function showStatus(phase, message, actions = []) {
   statusBoxEl.className = `clip-status ${phase}`;
+  if (statusIconEl) {
+    clearEl(statusIconEl);
+    statusIconEl.appendChild(createUiIcon(phase, 14));
+  }
   statusTextEl.textContent = message;
   clearEl(statusActionsEl);
   for (const act of actions) statusActionsEl.appendChild(act);
@@ -110,11 +116,12 @@ function hideStatus() {
   statusBoxEl.classList.add('hidden');
 }
 
-function createLinkAction(url, text = '打开笔记本 ↗') {
-  const a = createEl('a', 'clip-link', text);
+function createLinkAction(url, text = '打开笔记本') {
+  const a = createEl('a', 'clip-link');
   a.href = url;
   a.target = '_blank';
   a.rel = 'noopener noreferrer';
+  a.append(createEl('span', '', String(text || '打开笔记本').replace(/\s*↗$/, '')), createUiIcon('external', 12));
   return a;
 }
 
@@ -135,7 +142,7 @@ function buildErrorActions(errInfo, retryFn) {
     actions.push(
       createLinkAction(
         errInfo?.notebookHomeUrl || getNotebookHomeUrlForSettings(state.settings),
-        '登录 Gemini Notebook ↗'
+        '登录 Gemini Notebook'
       )
     );
   } else if (
@@ -375,12 +382,13 @@ function renderQueue() {
     const nameEl = createEl('span', 'file-row-name', item.filename);
     nameEl.title = item.filename;
     info.append(nameEl, createEl('span', 'file-row-size', formatFileSize(item.size)));
-    const removeBtn = createBtnAction('×', () => {
+    const removeBtn = createBtnAction('', () => {
       if (state.activePickerItemId === item.id) closeActiveRowPicker();
       state.items = state.items.filter((x) => x.id !== item.id);
       renderQueue();
       updateSubmitState();
     }, 'file-row-remove');
+    removeBtn.appendChild(createUiIcon('close', 14));
     removeBtn.setAttribute('aria-label', `移除 ${item.filename}`);
     removeBtn.disabled = state.busy;
     head.append(info, createEl('span', `file-row-status ${item.status}`, renderStatusLabel(item.status)), removeBtn);
@@ -391,7 +399,10 @@ function renderQueue() {
       const locked = state.busy;
       if (item.targetOverride?.kind === 'existing' && item.targetOverride.notebookId) {
         const title = item.targetOverride.notebookTitle || item.targetOverride.notebookId;
-        const pill = createEl('span', 'file-row-existing-pill', `→ 📓 ${title}`);
+        const pill = createEl('span', 'file-row-existing-pill');
+        const icon = createUiIcon('notebook', 12);
+        icon.classList.add('file-row-existing-icon');
+        pill.append(icon, createEl('span', 'file-row-existing-title', title));
         pill.title = title;
         targetRow.appendChild(pill);
         if (canPickExisting) {

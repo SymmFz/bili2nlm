@@ -12,6 +12,55 @@ import { classifyUrl, parseBatchUrls } from '../utils/web-clipper.js';
 
 const ext = globalThis.browser ?? globalThis.chrome;
 
+export function createUiIcon(kind, size = 14) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', 'ui-icon');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.8');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const specs = {
+    external: [
+      ['path', { d: 'M15 3h6v6' }],
+      ['path', { d: 'M10 14 21 3' }],
+      ['path', { d: 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6' }],
+    ],
+    info: [
+      ['circle', { cx: '12', cy: '12', r: '9' }],
+      ['path', { d: 'M12 16v-4M12 8h.01' }],
+    ],
+    success: [
+      ['circle', { cx: '12', cy: '12', r: '9' }],
+      ['path', { d: 'm9 12 2 2 4-4' }],
+    ],
+    warn: [
+      ['circle', { cx: '12', cy: '12', r: '9' }],
+      ['path', { d: 'M12 8v4M12 16h.01' }],
+    ],
+    error: [
+      ['circle', { cx: '12', cy: '12', r: '9' }],
+      ['path', { d: 'm15 9-6 6M9 9l6 6' }],
+    ],
+    close: [['path', { d: 'M18 6 6 18M6 6l12 12' }]],
+    notebook: [
+      ['rect', { x: '4', y: '3', width: '16', height: '18', rx: '3' }],
+      ['path', { d: 'M8 8h8M8 12h8M8 16h5' }],
+    ],
+  };
+  for (const [tag, attrs] of specs[kind] || specs.info) {
+    const node = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    svg.appendChild(node);
+  }
+  return svg;
+}
+
 export function initClipTab({
   getCachedSettings,
   persistSettings,
@@ -83,50 +132,6 @@ export function initClipTab({
   });
   comboboxSlotEl.appendChild(combobox.el);
 
-  function createSmallSvg(kind, size = 14) {
-    const ns = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('class', 'ui-icon');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('width', String(size));
-    svg.setAttribute('height', String(size));
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', '1.8');
-    svg.setAttribute('stroke-linecap', 'round');
-    svg.setAttribute('stroke-linejoin', 'round');
-    svg.setAttribute('aria-hidden', 'true');
-    const specs = {
-      external: [
-        ['path', { d: 'M15 3h6v6' }],
-        ['path', { d: 'M10 14 21 3' }],
-        ['path', { d: 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6' }],
-      ],
-      info: [
-        ['circle', { cx: '12', cy: '12', r: '9' }],
-        ['path', { d: 'M12 16v-4M12 8h.01' }],
-      ],
-      success: [
-        ['circle', { cx: '12', cy: '12', r: '9' }],
-        ['path', { d: 'm9 12 2 2 4-4' }],
-      ],
-      warn: [
-        ['circle', { cx: '12', cy: '12', r: '9' }],
-        ['path', { d: 'M12 8v4M12 16h.01' }],
-      ],
-      error: [
-        ['circle', { cx: '12', cy: '12', r: '9' }],
-        ['path', { d: 'm15 9-6 6M9 9l6 6' }],
-      ],
-    };
-    for (const [tag, attrs] of specs[kind] || specs.info) {
-      const node = document.createElementNS(ns, tag);
-      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
-      svg.appendChild(node);
-    }
-    return svg;
-  }
-
   function clearEl(el) {
     while (el.firstChild) el.removeChild(el.firstChild);
   }
@@ -135,7 +140,7 @@ export function initClipTab({
     statusBoxEl.className = `clip-status ${phase}`;
     if (statusIconEl) {
       clearEl(statusIconEl);
-      statusIconEl.appendChild(createSmallSvg(phase, 14));
+      statusIconEl.appendChild(createUiIcon(phase, 14));
     }
     statusTextEl.textContent = message;
     clearEl(statusActionsEl);
@@ -158,7 +163,7 @@ export function initClipTab({
     const label = document.createElement('span');
     label.textContent = String(text || '打开笔记本').replace(/\s*↗$/, '');
     a.appendChild(label);
-    a.appendChild(createSmallSvg('external', 12));
+    a.appendChild(createUiIcon('external', 12));
     return a;
   }
 
@@ -181,7 +186,7 @@ export function initClipTab({
       actions.push(createBtnAction('授权', () => onRequestPermission?.()));
     } else if (!isOfficial && (code === 'AUTH_REQUIRED' || code === 'PAGE_DRIFT')) {
       const loginUrl = res?.notebookHomeUrl || getNotebookHomeUrlForSettings(settings);
-      actions.push(createLinkAction(loginUrl, '登录 Gemini Notebook ↗'));
+      actions.push(createLinkAction(loginUrl, '登录 Gemini Notebook'));
     } else if (
       code === 'CONFIG_REQUIRED' ||
       code === 'PERMISSION_DENIED' ||

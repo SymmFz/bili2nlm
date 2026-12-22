@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <title>导入本地文件 — Gemini Notebook Clipper</title>
     <link rel="stylesheet" href="../popup/popup.css" />
     <link rel="stylesheet" href="files.css" />
@@ -19,22 +20,42 @@
         <div class="files-header-right">
           <span id="files-engine-badge" class="engine-badge">账号 #0</span>
           <a id="files-open-nlm-link" class="nlm-link" href="https://notebook.google.com/" target="_blank" rel="noopener noreferrer">
-            打开 ↗
+            <span>打开</span>
+            <svg class="ui-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M15 3h6v6" />
+              <path d="M10 14 21 3" />
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+            </svg>
           </a>
         </div>
       </header>
 
       <section id="files-permission-banner" class="permission-banner hidden">
-        <p class="perm-text">需要网站访问权限以正常上传文件</p>
+        <div class="perm-main">
+          <svg class="ui-icon perm-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 8v4M12 16h.01" />
+          </svg>
+          <p class="perm-text">需要网站访问权限以正常上传文件</p>
+        </div>
         <button id="files-grant-perm-btn" type="button" class="perm-btn">授权</button>
       </section>
 
       <section id="files-hint-banner" class="files-hint hidden">
+        <svg class="ui-icon files-hint-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 16v-4M12 8h.01" />
+        </svg>
         <span id="files-hint-text"></span>
       </section>
 
       <section class="card">
         <div id="files-dropzone" class="files-dropzone" role="button" tabindex="0" aria-label="选择或拖拽本地文件">
+          <svg class="ui-icon files-drop-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <path d="m17 8-5-5-5 5" />
+            <path d="M12 3v12" />
+          </svg>
           <div class="files-drop-title">点击选择或将文件拖拽至此处</div>
           <div class="files-drop-desc">支持 PDF、DOCX、PPTX、TXT、MD、CSV、EPUB、音频与图片（单文件 ≤ 200 MiB）</div>
           <input id="file-input" type="file" class="files-input-hidden" multiple />
@@ -45,7 +66,12 @@
       <section class="card">
         <div class="section-head">
           <span class="label-title">目标笔记本</span>
-          <button id="files-refresh-btn" type="button" class="mini-icon-btn" title="刷新笔记本列表">↻</button>
+          <button id="files-refresh-btn" type="button" class="mini-icon-btn" title="刷新笔记本列表" aria-label="刷新笔记本列表">
+            <svg class="ui-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8" />
+              <path d="M21 3v5h-5" />
+            </svg>
+          </button>
         </div>
         <div class="segmented-row" role="tablist" aria-label="导入目标模式">
           <button id="target-mode-single" type="button" class="seg-btn active" role="tab" aria-selected="true">导入同一笔记本</button>
@@ -65,7 +91,10 @@
         <ul id="files-queue-list" class="files-queue-list"></ul>
         <button id="files-submit-btn" type="button" class="clip-primary-btn">导入 0 个文件</button>
         <div id="files-status-box" class="clip-status hidden">
-          <span id="files-status-text"></span>
+          <div class="clip-status-row">
+            <span id="files-status-icon" class="clip-status-icon" aria-hidden="true"></span>
+            <span id="files-status-text" class="clip-status-text"></span>
+          </div>
           <div id="files-status-actions" class="clip-status-actions"></div>
         </div>
       </section>
