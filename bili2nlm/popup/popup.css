@@ -297,6 +297,7 @@ body {
 .btn-primary { font-size: var(--gnc-fs-sm); height: 34px; padding: 0 12px; }
 .clip-primary-btn:hover:not(:disabled), .btn-primary:hover:not(:disabled) { background: var(--gnc-cta-hover); }
 .clip-primary-btn:disabled, .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
+.clip-local-btn { width: 100%; }
 
 .clip-status {
   border-radius: var(--gnc-r-md);

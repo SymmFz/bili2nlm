@@ -3,17 +3,8 @@
  * 统一调度 B 站字幕/AI总结/纯音频提取与 Google NotebookLM RPC / 上传请求。
  */
 
-import {
-  downloadAudioBuffer,
-  extractVideoSubtitle,
-  fetchLowestAudioStream,
-  fetchVideoMetadata,
-} from './utils/bilibili.js';
-import {
-  buildSourceTitle,
-  formatMetadataFallbackDocument,
-  formatSubtitleDocument,
-} from './utils/formatter.js';
+import { downloadAudioBuffer, extractVideoSubtitle, fetchLowestAudioStream, fetchVideoMetadata } from './utils/bilibili.js';
+import { buildSourceTitle, formatMetadataFallbackDocument, formatSubtitleDocument } from './utils/formatter.js';
 import {
   ALL_HOST_ORIGINS,
   addTextSourceByMode,
@@ -28,19 +19,8 @@ import {
   uploadAudioSourceByMode,
 } from './utils/notebook-provider.js';
 import { NotebookLMError, clearTokenCache } from './utils/notebooklm.js';
-import {
-  clearOfficialAuth,
-  getAuthStatusSummary,
-  getOAuthRedirectUri,
-  saveManualToken,
-  startOAuthLogin,
-} from './utils/official-auth.js';
-import {
-  dispatchToTabClipper,
-  extractPageFromTab,
-  handleContextMenuClick,
-  syncContextMenus,
-} from './utils/context-menus.js';
+import { clearOfficialAuth, getAuthStatusSummary, getOAuthRedirectUri, saveManualToken, startOAuthLogin } from './utils/official-auth.js';
+import { dispatchToTabClipper, extractPageFromTab, handleContextMenuClick, syncContextMenus } from './utils/context-menus.js';
 import {
   getSettings,
   mergeSettingsPatch,
@@ -332,6 +312,24 @@ async function handleMessage(message, sender = null) {
     case 'GET_IMPORT_JOB': {
       const tabId = typeof message.tabId === 'number' ? message.tabId : null;
       return { ok: true, job: jobCoordinator.getTabJob(tabId) };
+    }
+
+    case 'RECORD_LOCAL_IMPORT': {
+      if (message.apiMode !== 'official' && message.apiMode !== 'legacy') {
+        return { ok: false, errorCode: 'VALIDATION', errorMessage: '缺少导入上下文。' };
+      }
+      const settings = await getSettings();
+      const currentKey = buildNotebookCacheKey(settings);
+      const originKey = buildNotebookCacheKey(
+        { apiMode: message.apiMode, gcpProjectId: message.gcpProjectId },
+        message.originAccountIndex
+      );
+      if (originKey === currentKey) {
+        const createdList = Array.isArray(message.createdNotebooks) ? message.createdNotebooks : [];
+        for (const nb of createdList) notebookListCache.prependNotebook(currentKey, nb);
+        await recordLastNotebook(message.lastNotebookId, message.lastNotebookTitle);
+      }
+      return { ok: true };
     }
 
     case 'EXTRACT_TAB_ARTICLE': {

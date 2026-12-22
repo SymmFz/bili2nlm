@@ -532,20 +532,20 @@ export async function deleteSource(
 }
 
 /**
- * 通过官方 Upload API 上传纯音频来源（<=15 MiB 单步直传，>15 MiB 两步 resumable 上传）
+ * 通过官方 Upload API 上传本地文件来源（<=15 MiB 单步直传，>15 MiB 两步 resumable 上传）
  * @param {string} notebookId
  * @param {string} sourceTitle
- * @param {ArrayBuffer | Uint8Array} audioBuffer
+ * @param {ArrayBuffer | Uint8Array} fileBuffer
  * @param {Record<string, unknown>} settings
  * @param {{ mimeType?: string, fetchFn?: typeof fetch, authContext?: { accessToken: string, projectId: string }, waitForActive?: boolean, pollOptions?: Record<string, unknown>, sleepFn?: (ms: number) => Promise<void> }} [options]
  */
-export async function uploadAudioSource(
+export async function uploadFileSource(
   notebookId,
   sourceTitle,
-  audioBuffer,
+  fileBuffer,
   settings,
   {
-    mimeType = 'audio/mp4',
+    mimeType = 'application/octet-stream',
     fetchFn = fetch,
     authContext,
     waitForActive,
@@ -558,18 +558,18 @@ export async function uploadAudioSource(
     throw new NotebookLMError('API_ERROR', '缺少目标笔记本 ID');
   }
 
-  const byteLength = audioBuffer?.byteLength || 0;
+  const byteLength = fileBuffer?.byteLength || 0;
   if (!byteLength) {
-    throw new NotebookLMError('API_ERROR', '音频数据为空，无法上传至官方 API');
+    throw new NotebookLMError('API_ERROR', '文件数据为空，无法上传至官方 API');
   }
   if (byteLength > OFFICIAL_MAX_UPLOAD_BYTES) {
     throw new NotebookLMError(
       'API_ERROR',
-      `音频文件超过官方单文件 200 MiB 上限（当前 ${(byteLength / 1024 / 1024).toFixed(1)} MB）`
+      `文件超过官方单文件 200 MiB 上限（当前 ${(byteLength / 1024 / 1024).toFixed(1)} MB）`
     );
   }
 
-  const cleanTitle = String(sourceTitle || '').trim() || 'B站视频音频';
+  const cleanTitle = String(sourceTitle || '').trim() || '本地文件';
   const authCtx = await resolveAuthContext(settings, authContext);
   const clearAuthOn401 = !authContext;
   const uploadBasePath = `${OFFICIAL_UPLOAD_BASE}/notebooks/${encodeURIComponent(cleanNotebookId)}/sources:upload`;
@@ -590,11 +590,11 @@ export async function uploadAudioSource(
           'Content-Type': mimeType,
           Accept: 'application/json',
         }),
-        body: audioBuffer,
+        body: fileBuffer,
       },
       {
         timeoutMs: 120000,
-        timeoutMessage: '上传音频至官方 API 超时（请检查网络连接）',
+        timeoutMessage: '上传文件至官方 API 超时（请检查网络连接）',
         sleepFn,
         clearAuthOn401,
       }
@@ -623,7 +623,7 @@ export async function uploadAudioSource(
       },
       {
         timeoutMs: 30000,
-        timeoutMessage: '初始化官方音频上传会话超时',
+        timeoutMessage: '初始化官方文件上传会话超时',
         sleepFn,
         clearAuthOn401,
       }
@@ -637,7 +637,7 @@ export async function uploadAudioSource(
       );
     }
 
-    // 第二步：直接向预签名 uploadUrl 提交音频二进制（不附带 Authorization 头）
+    // 第二步：直接向预签名 uploadUrl 提交文件二进制（不附带 Authorization 头）
     const finalizeResp = await fetchOfficialWithRetry(
       fetchFn,
       uploadUrl,
@@ -649,11 +649,11 @@ export async function uploadAudioSource(
           'X-Goog-Upload-Command': 'upload, finalize',
           'X-Goog-Upload-Offset': '0',
         },
-        body: audioBuffer,
+        body: fileBuffer,
       },
       {
         timeoutMs: 120000,
-        timeoutMessage: '上传音频字节到官方 API 超时（文件可能较大或网络波动）',
+        timeoutMessage: '上传文件字节到官方 API 超时（文件可能较大或网络波动）',
         sleepFn,
         clearAuthOn401,
       }
@@ -680,4 +680,26 @@ export async function uploadAudioSource(
     origin: OFFICIAL_WEB_ORIGIN,
     url: buildOfficialNotebookUrl(cleanNotebookId),
   };
+}
+
+/**
+ * 通过官方 Upload API 上传纯音频来源（兼容既有调用方）
+ */
+export async function uploadAudioSource(
+  notebookId,
+  sourceTitle,
+  audioBuffer,
+  settings,
+  options = {}
+) {
+  return uploadFileSource(
+    notebookId,
+    String(sourceTitle || '').trim() || 'B站视频音频',
+    audioBuffer,
+    settings,
+    {
+      ...options,
+      mimeType: options.mimeType || 'audio/mp4',
+    }
+  );
 }

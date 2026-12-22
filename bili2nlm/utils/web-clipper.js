@@ -11,6 +11,9 @@ export const CONTEXT_MENU_IDS = Object.freeze({
   PICK_SELECTION: 'gnc-pick-selection',
   QUICK_LINK: 'gnc-quick-link',
   PICK_LINK: 'gnc-pick-link',
+  LOCAL_ROOT: 'gnc-local-root',
+  LOCAL_FILE_IMPORT: 'gnc-local-file-import',
+  LOCAL_FILE_SELECTION: 'gnc-local-file-selection',
 });
 
 const YOUTUBE_HOSTS = new Set([
@@ -208,12 +211,14 @@ const MENU_ROUTE_MAP = new Map([
   [CONTEXT_MENU_IDS.PICK_SELECTION, { sourceType: 'selection', requestedMode: 'picker' }],
   [CONTEXT_MENU_IDS.QUICK_LINK, { sourceType: 'link', requestedMode: 'quick' }],
   [CONTEXT_MENU_IDS.PICK_LINK, { sourceType: 'link', requestedMode: 'picker' }],
+  [CONTEXT_MENU_IDS.LOCAL_FILE_IMPORT, { sourceType: 'local_file_import', requestedMode: 'file_importer' }],
+  [CONTEXT_MENU_IDS.LOCAL_FILE_SELECTION, { sourceType: 'local_selection', requestedMode: 'quick' }],
 ]);
 
 /**
  * 解析右键菜单点击路由（首次无上次笔记本记录时快速项自动回退选本浮层）
  * @param {{ menuItemId: string, lastNotebookId?: string }} params
- * @returns {{ mode: 'quick' | 'picker', sourceType: string, fallbackToPicker: boolean } | null}
+ * @returns {{ mode: 'quick' | 'picker' | 'file_importer', sourceType: string, fallbackToPicker: boolean } | null}
  */
 export function resolveContextMenuRoute({ menuItemId, lastNotebookId = '' } = {}) {
   const entry = MENU_ROUTE_MAP.get(menuItemId);

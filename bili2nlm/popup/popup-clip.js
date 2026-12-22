@@ -4,11 +4,62 @@
  * - 支持 URL / 网页正文（Markdown）切换并记住上次选择
  * - 支持已有/新建笔记本导入、手动粘贴文本与批量 URL 导入
  */
+import { openLocalFileImporter } from '../utils/context-menus.js';
+import { parseLocalFileUrl } from '../utils/local-files.js';
 import { getNotebookHomeUrlForSettings } from '../utils/notebook-provider.js';
 import { getAccountEmailMap } from '../utils/storage.js';
 import { classifyUrl, parseBatchUrls } from '../utils/web-clipper.js';
 
 const ext = globalThis.browser ?? globalThis.chrome;
+
+export function createUiIcon(kind, size = 14) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', 'ui-icon');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.8');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const specs = {
+    external: [
+      ['path', { d: 'M15 3h6v6' }],
+      ['path', { d: 'M10 14 21 3' }],
+      ['path', { d: 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6' }],
+    ],
+    info: [
+      ['circle', { cx: '12', cy: '12', r: '9' }],
+      ['path', { d: 'M12 16v-4M12 8h.01' }],
+    ],
+    success: [
+      ['circle', { cx: '12', cy: '12', r: '9' }],
+      ['path', { d: 'm9 12 2 2 4-4' }],
+    ],
+    warn: [
+      ['circle', { cx: '12', cy: '12', r: '9' }],
+      ['path', { d: 'M12 8v4M12 16h.01' }],
+    ],
+    error: [
+      ['circle', { cx: '12', cy: '12', r: '9' }],
+      ['path', { d: 'm15 9-6 6M9 9l6 6' }],
+    ],
+    close: [['path', { d: 'M18 6 6 18M6 6l12 12' }]],
+    notebook: [
+      ['rect', { x: '4', y: '3', width: '16', height: '18', rx: '3' }],
+      ['path', { d: 'M8 8h8M8 12h8M8 16h5' }],
+    ],
+  };
+  for (const [tag, attrs] of specs[kind] || specs.info) {
+    const node = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    svg.appendChild(node);
+  }
+  return svg;
+}
 
 export function initClipTab({
   getCachedSettings,
@@ -29,6 +80,7 @@ export function initClipTab({
   const refreshBtn = document.getElementById('clip-refresh-btn');
   const comboboxSlotEl = document.getElementById('clip-notebook-combobox-slot');
   const submitBtn = document.getElementById('clip-submit-btn');
+  const localFilesBtn = document.getElementById('clip-local-files-btn');
 
   const statusBoxEl = document.getElementById('clip-status-box');
   const statusIconEl = document.getElementById('clip-status-icon');
@@ -52,6 +104,7 @@ export function initClipTab({
     pageKind: 'unsupported',
     pageTitle: '',
     pageUrl: '',
+    localFileHint: '',
     webClipMode: 'url',
     targetMode: 'existing',
     notebooks: [],
@@ -79,50 +132,6 @@ export function initClipTab({
   });
   comboboxSlotEl.appendChild(combobox.el);
 
-  function createSmallSvg(kind, size = 14) {
-    const ns = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('class', 'ui-icon');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('width', String(size));
-    svg.setAttribute('height', String(size));
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', '1.8');
-    svg.setAttribute('stroke-linecap', 'round');
-    svg.setAttribute('stroke-linejoin', 'round');
-    svg.setAttribute('aria-hidden', 'true');
-    const specs = {
-      external: [
-        ['path', { d: 'M15 3h6v6' }],
-        ['path', { d: 'M10 14 21 3' }],
-        ['path', { d: 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6' }],
-      ],
-      info: [
-        ['circle', { cx: '12', cy: '12', r: '9' }],
-        ['path', { d: 'M12 16v-4M12 8h.01' }],
-      ],
-      success: [
-        ['circle', { cx: '12', cy: '12', r: '9' }],
-        ['path', { d: 'm9 12 2 2 4-4' }],
-      ],
-      warn: [
-        ['circle', { cx: '12', cy: '12', r: '9' }],
-        ['path', { d: 'M12 8v4M12 16h.01' }],
-      ],
-      error: [
-        ['circle', { cx: '12', cy: '12', r: '9' }],
-        ['path', { d: 'm15 9-6 6M9 9l6 6' }],
-      ],
-    };
-    for (const [tag, attrs] of specs[kind] || specs.info) {
-      const node = document.createElementNS(ns, tag);
-      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
-      svg.appendChild(node);
-    }
-    return svg;
-  }
-
   function clearEl(el) {
     while (el.firstChild) el.removeChild(el.firstChild);
   }
@@ -131,7 +140,7 @@ export function initClipTab({
     statusBoxEl.className = `clip-status ${phase}`;
     if (statusIconEl) {
       clearEl(statusIconEl);
-      statusIconEl.appendChild(createSmallSvg(phase, 14));
+      statusIconEl.appendChild(createUiIcon(phase, 14));
     }
     statusTextEl.textContent = message;
     clearEl(statusActionsEl);
@@ -154,7 +163,7 @@ export function initClipTab({
     const label = document.createElement('span');
     label.textContent = String(text || '打开笔记本').replace(/\s*↗$/, '');
     a.appendChild(label);
-    a.appendChild(createSmallSvg('external', 12));
+    a.appendChild(createUiIcon('external', 12));
     return a;
   }
 
@@ -177,7 +186,7 @@ export function initClipTab({
       actions.push(createBtnAction('授权', () => onRequestPermission?.()));
     } else if (!isOfficial && (code === 'AUTH_REQUIRED' || code === 'PAGE_DRIFT')) {
       const loginUrl = res?.notebookHomeUrl || getNotebookHomeUrlForSettings(settings);
-      actions.push(createLinkAction(loginUrl, '登录 Gemini Notebook ↗'));
+      actions.push(createLinkAction(loginUrl, '登录 Gemini Notebook'));
     } else if (
       code === 'CONFIG_REQUIRED' ||
       code === 'PERMISSION_DENIED' ||
@@ -193,12 +202,18 @@ export function initClipTab({
 
   function renderWebMode() {
     const isWeb = state.pageKind === 'web';
+    const isLocalFile = state.pageKind === 'local_file';
     webModeRowEl.classList.toggle('hidden', !isWeb);
     modeUrlBtn.classList.toggle('active', state.webClipMode === 'url');
     modeArticleBtn.classList.toggle('active', state.webClipMode === 'article');
     submitBtn.classList.toggle('hidden', state.pageKind === 'unsupported');
+    if (localFilesBtn) {
+      localFilesBtn.classList.toggle('hidden', isLocalFile);
+    }
     const actionPrefix = state.targetMode === 'new' ? '新建并导入' : '导入';
-    if (state.pageKind === 'youtube') {
+    if (isLocalFile) {
+      submitBtn.textContent = '选择本地文件导入';
+    } else if (state.pageKind === 'youtube') {
       submitBtn.textContent = state.busy ? '导入中...' : `${actionPrefix} YouTube 视频`;
     } else if (state.pageKind === 'bilibili') {
       submitBtn.textContent = state.busy ? '导入中...' : `${actionPrefix} B 站视频`;
@@ -228,7 +243,11 @@ export function initClipTab({
 
   function updateSubmitDisabled() {
     const canPickTarget = state.targetMode === 'new' || Boolean(state.selectedNotebookId);
-    submitBtn.disabled = state.busy || state.pageKind === 'unsupported' || !canPickTarget;
+    const isLocalFile = state.pageKind === 'local_file';
+    submitBtn.disabled = isLocalFile
+      ? state.busy
+      : state.busy || state.pageKind === 'unsupported' || !canPickTarget;
+    if (localFilesBtn) localFilesBtn.disabled = state.busy;
     manualTextSubmitBtn.disabled = state.busy || !canPickTarget;
     manualBatchSubmitBtn.disabled = state.busy || !canPickTarget;
   }
@@ -406,13 +425,19 @@ export function initClipTab({
     }
 
     const classified = classifyUrl(state.pageUrl);
-    state.pageKind = classified.kind;
-    pageTitleEl.textContent = state.pageTitle;
-    pageUrlEl.textContent = state.pageUrl || '仅支持 http/https 网页';
-    combobox.setDefaultNewTitle(state.pageTitle);
+    const localFile = classified.kind === 'unsupported' ? parseLocalFileUrl(state.pageUrl) : null;
+    state.localFileHint = localFile?.filename || '';
+    state.pageKind = localFile ? 'local_file' : classified.kind;
+    pageTitleEl.textContent = localFile ? localFile.filename : state.pageTitle;
+    pageUrlEl.textContent = localFile
+      ? '受 Firefox 安全限制，请在新标签页选择或拖入上传'
+      : state.pageUrl || '仅支持 http/https 网页';
+    combobox.setDefaultNewTitle(localFile ? localFile.stem : state.pageTitle);
 
     pageBadgeEl.className = 'page-badge';
-    if (state.pageKind === 'youtube') {
+    if (state.pageKind === 'local_file') {
+      pageBadgeEl.textContent = '本地文件';
+    } else if (state.pageKind === 'youtube') {
       pageBadgeEl.textContent = 'YouTube';
     } else if (state.pageKind === 'bilibili') {
       pageBadgeEl.textContent = 'B 站';
@@ -427,7 +452,16 @@ export function initClipTab({
     updateSubmitDisabled();
   }
 
+  async function launchLocalFileImporter() {
+    await openLocalFileImporter(ext, { hintFilename: state.localFileHint || '' });
+    window.close();
+  }
+
   async function handleCurrentPageImport() {
+    if (state.pageKind === 'local_file') {
+      await launchLocalFileImporter();
+      return;
+    }
     if (state.pageKind === 'unsupported' || state.busy) return;
     state.busy = true;
     renderWebMode();
@@ -542,6 +576,7 @@ export function initClipTab({
     loadNotebooks(true);
   });
   submitBtn.addEventListener('click', handleCurrentPageImport);
+  localFilesBtn?.addEventListener('click', launchLocalFileImporter);
 
   manualTabTextBtn.addEventListener('click', () => {
     manualTabTextBtn.classList.add('active');
@@ -594,6 +629,7 @@ export function initClipTab({
         return;
       }
       manualTextBodyEl.value = '';
+      manualTextTitleEl.value = '';
       recordCreatedNotebook(res.createdNotebook);
       showStatus('success', '已导入文本笔记', res.notebookUrl ? [createLinkAction(res.notebookUrl)] : []);
     } finally {
@@ -639,6 +675,37 @@ export function initClipTab({
     }
   });
 
+  let consumingSelection = false;
+  async function consumePendingLocalSelection() {
+    if (
+      consumingSelection ||
+      state.busy ||
+      document.visibilityState === 'hidden' ||
+      !ext?.storage?.local ||
+      manualTextBodyEl.value.trim()
+    ) {
+      return;
+    }
+    consumingSelection = true;
+    try {
+      const res = await ext.storage.local.get('gnc_pending_selection');
+      const pending = res?.gnc_pending_selection;
+      if (!pending?.selectionText) return;
+      if (state.busy || manualTextBodyEl.value.trim()) return;
+      await ext.storage.local.remove('gnc_pending_selection');
+      if (pending.createdAt && Date.now() - pending.createdAt > 60 * 1000) return;
+      manualDetailsEl.open = true;
+      manualTabTextBtn.click();
+      manualTextTitleEl.value = String(pending.title || '本地文件摘录').trim();
+      manualTextBodyEl.value = String(pending.selectionText || '');
+      showJobStatus('info', '已填入选中文本，选择目标笔记本后点击「导入文本笔记」。', [], true);
+    } catch {
+      // 忽略存储读取异常
+    } finally {
+      consumingSelection = false;
+    }
+  }
+
   const initialSettings = getCachedSettings();
   state.webClipMode = initialSettings.webClipMode === 'article' ? 'article' : 'url';
   state.targetMode = 'existing';
@@ -648,6 +715,11 @@ export function initClipTab({
   });
   syncEngineBadge(initialSettings);
   detectActiveTab();
+  consumePendingLocalSelection();
+  window.addEventListener('focus', () => consumePendingLocalSelection());
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') consumePendingLocalSelection();
+  });
   if (autoLoadNotebooks) {
     loadNotebooks(false);
   }
