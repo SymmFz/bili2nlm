@@ -448,3 +448,26 @@ test('runLocalFileImportBatch single mode leaves lastNotebookId empty when all u
   assert.equal(res.lastNotebookTitle, '');
   assert.equal(res.lastNotebookUrl, '');
 });
+
+test('runLocalFileImportBatch single mode retry preserves createdNotebookTitle when newNotebookTitle is empty', async () => {
+  const res = await runLocalFileImportBatch({
+    items: [{ id: 1, filename: 'paper.pdf', stem: 'paper', mimeType: 'application/pdf' }],
+    targetMode: 'single',
+    globalTarget: {
+      mode: 'new',
+      newNotebookTitle: '',
+      createdNotebookId: 'nb-created-uuid',
+      createdNotebookTitle: 'paper',
+    },
+    async createNotebook() {
+      throw new Error('should reuse createdNotebookId');
+    },
+    async uploadFile(nbId) {
+      return { url: `https://notebook.google.com/notebook/${nbId}`, sourceState: 'PROCESSING' };
+    },
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.lastNotebookId, 'nb-created-uuid');
+  assert.equal(res.lastNotebookTitle, 'paper');
+});

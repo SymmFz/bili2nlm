@@ -296,7 +296,9 @@ export async function runLocalFileImportBatch({
     if (globalTarget.mode === 'new') {
       if (globalTarget.createdNotebookId) {
         targetId = globalTarget.createdNotebookId;
-        targetTitle = String(globalTarget.newNotebookTitle || '').trim() || targetId;
+        targetTitle =
+          String(globalTarget.newNotebookTitle || globalTarget.createdNotebookTitle || '').trim() ||
+          targetId;
       } else {
         const title =
           String(globalTarget.newNotebookTitle || '').trim() ||

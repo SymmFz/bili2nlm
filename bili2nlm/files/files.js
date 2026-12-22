@@ -267,7 +267,11 @@ async function loadNotebooks(forceRefresh = false) {
       return;
     }
     state.notebooks = res.notebooks || [];
-    if (!isOfficialApiMode(state.settings) && res.accountEmail) engineBadgeEl.textContent = res.accountEmail;
+    if (!isOfficialApiMode(state.settings) && res.accountEmail) {
+      engineBadgeEl.textContent = res.accountEmail;
+      engineBadgeEl.title = `账号 #${state.settings?.googleAccountIndex ?? 0} (${res.accountEmail})`;
+    }
+    if (statusBoxEl.classList.contains('error')) hideStatus();
     if (state.notebooks.length === 0 && state.globalTarget.mode === 'existing') {
       globalCombobox.setSelection({ mode: 'new', newNotebookTitle: state.items[0]?.stem || '新建笔记本' });
     } else if (state.globalTarget.mode === 'existing' && !state.notebooks.some((n) => n.id === state.globalTarget.notebookId)) {
@@ -301,7 +305,8 @@ function updateSubmitState() {
   const actionable = pendingItems.length + failedItems.length;
   const canSingleTarget = state.globalTarget.mode === 'new' || Boolean(state.globalTarget.notebookId);
   const targetReady = state.targetMode === 'per-file' || canSingleTarget;
-  submitBtnEl.disabled = state.busy || state.notebooksLoading || actionable === 0 || !targetReady;
+  submitBtnEl.disabled =
+    state.busy || state.notebooksLoading || !state.settings || actionable === 0 || !targetReady;
   if (state.busy) submitBtnEl.textContent = '上传中...';
   else if (actionable === 0 && hasItems) submitBtnEl.textContent = '全部已导入';
   else if (pendingItems.length === 0 && failedItems.length > 0) submitBtnEl.textContent = `重试失败项 (${failedItems.length})`;
@@ -507,7 +512,7 @@ function applyHintFilename(raw) {
 
 async function handleImport() {
   const batchItems = getActionableItems();
-  if (state.busy || state.notebooksLoading || batchItems.length === 0) return;
+  if (state.busy || state.notebooksLoading || !state.settings || batchItems.length === 0) return;
 
   state.busy = true;
   closeActiveRowPicker();
@@ -521,10 +526,10 @@ async function handleImport() {
     capturedTarget.mode === 'new'
       ? normalizeNotebookTitleKey(capturedTarget.newNotebookTitle || batchItems[0]?.stem || '新建笔记本')
       : '';
-  const cachedCreatedId =
+  const cachedCreated =
     batchMode === 'single' && capturedTitleKey && state.singleCreatedNotebook?.titleKey === capturedTitleKey
-      ? state.singleCreatedNotebook.id
-      : '';
+      ? state.singleCreatedNotebook
+      : null;
 
   let batchResult;
   try {
@@ -544,7 +549,11 @@ async function handleImport() {
       items: batchItems,
       seedItems,
       targetMode: batchMode,
-      globalTarget: { ...capturedTarget, createdNotebookId: cachedCreatedId },
+      globalTarget: {
+        ...capturedTarget,
+        createdNotebookId: cachedCreated?.id || '',
+        createdNotebookTitle: cachedCreated?.title || '',
+      },
       createNotebook: (title) => createNotebookByMode(title, importSettings),
       uploadFile: async (notebookId, item) => {
         const buffer = await item.file.arrayBuffer();
@@ -633,16 +642,10 @@ async function handleImport() {
 }
 
 async function init() {
-  state.settings = await getSettings();
-  syncHeader();
   applyHintFilename(new URLSearchParams(window.location.search).get('hint'));
   ext.runtime?.onMessage?.addListener((msg) => {
     if (msg?.type === 'GNC_LOCAL_FILE_HINT') applyHintFilename(msg.hintFilename);
   });
-
-  globalCombobox.setSelection({ mode: 'existing', notebookId: state.settings.lastNotebookId || '' });
-  await checkNotebookPermissions();
-  await loadNotebooks(false);
 
   grantPermBtnEl.addEventListener('click', requestNotebookPermissions);
   refreshBtnEl.addEventListener('click', () => { hideStatus(); loadNotebooks(true); });
@@ -679,6 +682,12 @@ async function init() {
     if (fileInputEl.files?.length) addFiles(fileInputEl.files);
     fileInputEl.value = '';
   });
+
+  state.settings = await getSettings();
+  syncHeader();
+  globalCombobox.setSelection({ mode: 'existing', notebookId: state.settings.lastNotebookId || '' });
+  await checkNotebookPermissions();
+  await loadNotebooks(false);
 }
 
 init();
