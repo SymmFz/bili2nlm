@@ -648,6 +648,8 @@ export async function uploadFileSource(
     );
   }
   const filename = sanitizeUploadFilename(sourceFilename, maxFilenameLength);
+
+  // 1. 预注册文件来源获取 SOURCE_ID
   const { data: regData, tokens } = await callRpc(
     RPC_IDS.ADD_SOURCE_FILE,
     buildRegisterFileSourceParams(filename, notebookId),
@@ -657,6 +659,8 @@ export async function uploadFileSource(
   if (!sourceId) {
     throw new NotebookLMError('RPC_ERROR', '预注册文件来源失败：未能从 ADD_SOURCE_FILE 响应中解析出 SOURCE_ID');
   }
+
+  // 2. 初始化 Scotty 可断点上传会话
   const startUrl = `${tokens.origin}${UPLOAD_PATH}?authuser=${idx}`;
   const startResp = await fetchWithTimeout(
     fetchFn,
@@ -685,6 +689,8 @@ export async function uploadFileSource(
   if (!uploadUrl) {
     throw new NotebookLMError('RPC_ERROR', 'NotebookLM 上传初始化响应缺少 x-goog-upload-url 头');
   }
+
+  // 3. 提交文件二进制并结束会话
   const finalizeResp = await fetchWithTimeout(
     fetchFn,
     uploadUrl,
@@ -706,6 +712,7 @@ export async function uploadFileSource(
   if (!finalizeResp.ok) {
     throw new NotebookLMError('RPC_ERROR', `上传文件字节到 NotebookLM 失败（HTTP ${finalizeResp.status}）`);
   }
+
   return {
     notebookId,
     sourceId,

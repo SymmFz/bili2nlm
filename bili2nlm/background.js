@@ -3,8 +3,17 @@
  * 统一调度 B 站字幕/AI总结/纯音频提取与 Google NotebookLM RPC / 上传请求。
  */
 
-import { downloadAudioBuffer, extractVideoSubtitle, fetchLowestAudioStream, fetchVideoMetadata } from './utils/bilibili.js';
-import { buildSourceTitle, formatMetadataFallbackDocument, formatSubtitleDocument } from './utils/formatter.js';
+import {
+  downloadAudioBuffer,
+  extractVideoSubtitle,
+  fetchLowestAudioStream,
+  fetchVideoMetadata,
+} from './utils/bilibili.js';
+import {
+  buildSourceTitle,
+  formatMetadataFallbackDocument,
+  formatSubtitleDocument,
+} from './utils/formatter.js';
 import {
   ALL_HOST_ORIGINS,
   addTextSourceByMode,
@@ -19,8 +28,19 @@ import {
   uploadAudioSourceByMode,
 } from './utils/notebook-provider.js';
 import { NotebookLMError, clearTokenCache } from './utils/notebooklm.js';
-import { clearOfficialAuth, getAuthStatusSummary, getOAuthRedirectUri, saveManualToken, startOAuthLogin } from './utils/official-auth.js';
-import { dispatchToTabClipper, extractPageFromTab, handleContextMenuClick, syncContextMenus } from './utils/context-menus.js';
+import {
+  clearOfficialAuth,
+  getAuthStatusSummary,
+  getOAuthRedirectUri,
+  saveManualToken,
+  startOAuthLogin,
+} from './utils/official-auth.js';
+import {
+  dispatchToTabClipper,
+  extractPageFromTab,
+  handleContextMenuClick,
+  syncContextMenus,
+} from './utils/context-menus.js';
 import {
   getSettings,
   mergeSettingsPatch,

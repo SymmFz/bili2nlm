@@ -55,7 +55,7 @@
 
     const iconSpan = document.createElement('span');
     iconSpan.className = 'trigger-icon';
-    iconSpan.appendChild(styles.createSvgIcon(15));
+    iconSpan.appendChild(styles.createIcon('notebook', 15));
 
     const labelSpan = document.createElement('span');
     labelSpan.className = 'trigger-label';
