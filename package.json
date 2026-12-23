@@ -1,6 +1,6 @@
 {
   "name": "bili2nlm",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "private": true,
   "type": "module",
   "description": "Clip web pages, YouTube, and Bilibili videos into Google Gemini Notebook (NotebookLM)",
