@@ -2,6 +2,10 @@
 
 将网页、B 站和 YouTube 内容一键导入 [Google Gemini Notebook](https://notebooklm.google.com/)（原 NotebookLM）的 Firefox 扩展。
 
+| 弹窗剪藏与选本 | B 站 / YouTube 内嵌 | 右键快导与浮层 | 本地文件导入 |
+| :---: | :---: | :---: | :---: |
+| ![弹窗剪藏与选本](docs/images/popup.png) | ![B 站与 YouTube 内嵌](docs/images/video.png) | ![右键快导与浮层](docs/images/context-menu.png) | ![本地文件导入](docs/images/local-files.png) |
+
 ## 安装
 
 前往 [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/bili2nlm/) 安装。
