@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
+import { buildChromeManifest } from '../scripts/build-chrome.mjs';
 
 import {
   PENDING_SELECTION_STORAGE_KEY,
@@ -107,6 +108,35 @@ test('manifest enforces Gemini Notebook Clipper branding, minimal permissions, a
   assert.ok(!perms.includes('tabs'));
   assert.ok(!perms.includes('<all_urls>'));
   assert.equal(manifest.optional_host_permissions, undefined);
+
+  for (const size of ['16', '32', '48', '128']) {
+    const iconPath = manifest.icons?.[size];
+    const actionIconPath = manifest.action?.default_icon?.[size];
+    assert.ok(iconPath, `missing icons.${size}`);
+    assert.equal(actionIconPath, iconPath, `action.default_icon.${size} should match icons.${size}`);
+    assert.ok(existsSync(new URL(`../bili2nlm/${iconPath}`, import.meta.url)), `missing icon file ${iconPath}`);
+  }
+});
+
+test('buildChromeManifest converts Firefox MV3 manifest to clean Chrome MV3 manifest without mutating input', () => {
+  const firefoxManifest = JSON.parse(
+    readFileSync(new URL('../bili2nlm/manifest.json', import.meta.url), 'utf8')
+  );
+  const snapshot = JSON.stringify(firefoxManifest);
+
+  const chromeManifest = buildChromeManifest(firefoxManifest);
+
+  assert.equal(JSON.stringify(firefoxManifest), snapshot);
+  assert.equal(chromeManifest.manifest_version, 3);
+  assert.equal(chromeManifest.browser_specific_settings, undefined);
+  assert.deepEqual(chromeManifest.background, {
+    service_worker: 'background.js',
+    type: 'module',
+  });
+  assert.equal(chromeManifest.background.scripts, undefined);
+  assert.deepEqual(chromeManifest.permissions, firefoxManifest.permissions);
+  assert.deepEqual(chromeManifest.host_permissions, firefoxManifest.host_permissions);
+  assert.deepEqual(chromeManifest.icons, firefoxManifest.icons);
 });
 
 test('extractPageFromTab injects Defuddle and page-extractor in order', async () => {

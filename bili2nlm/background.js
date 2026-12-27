@@ -86,7 +86,7 @@ async function checkHostPermissions(origins) {
 async function ensureHostPermissionsOrError(origins, hintPrefix = '') {
   const permissions = await checkHostPermissions(origins);
   if (permissions.granted) return null;
-  const label = hintPrefix || 'Firefox 尚未授予站点访问权限';
+  const label = hintPrefix || '浏览器尚未授予站点访问权限';
   return {
     ok: false,
     errorCode: 'PERMISSION_REQUIRED',

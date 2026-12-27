@@ -509,7 +509,7 @@ async function handleImport() {
   try {
     const hasPerm = await checkNotebookPermissions();
     if (!hasPerm) {
-      showStatus('error', 'Firefox 尚未授予站点访问权限，请先点击「授权」后再上传。', [
+      showStatus('error', '浏览器尚未授予站点访问权限，请先点击「授权」后再上传。', [
         createBtnAction('授权', () => requestNotebookPermissions()),
       ]);
       return;
