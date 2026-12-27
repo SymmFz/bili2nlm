@@ -47,10 +47,11 @@ jobs:
           echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
           echo "TAG=${TAG}" >> "$GITHUB_ENV"
 
-      - name: Lint and build extension
+      - name: Lint and build extensions
         run: |
           npm run lint
           npm run build
+          npm run build:chrome
 
       - name: Submit and sign on Mozilla AMO (Listed)
         env:
@@ -114,7 +115,7 @@ jobs:
           done
           ls -la "${ASSETS[@]}"
 
-          NOTES="Firefox 商店安装：https://addons.mozilla.org/firefox/addon/bili2nlm/"
+          NOTES=$'Firefox 商店安装：https://addons.mozilla.org/firefox/addon/bili2nlm/\nChrome / Chromium：下载下方 `*-chrome.zip` 解压后在 `chrome://extensions` 加载。'
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
