@@ -1,6 +1,6 @@
 # Gemini Notebook Clipper
 
-将网页、B 站和 YouTube 内容一键导入 [Google Gemini Notebook](https://notebooklm.google.com/)（原 NotebookLM）的 Firefox 扩展。
+将网页、B 站和 YouTube 内容一键导入 [Google Gemini Notebook](https://notebooklm.google.com/)（原 NotebookLM）的 Firefox 与 Chrome 扩展。
 
 | 弹窗剪藏与选本 | B 站 / YouTube 内嵌 | 右键快导与浮层 | 本地文件导入 |
 | :---: | :---: | :---: | :---: |
@@ -8,7 +8,8 @@
 
 ## 安装
 
-前往 [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/bili2nlm/) 安装。
+- **Firefox**：前往 [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/bili2nlm/) 安装。
+- **Chrome / Chromium**：从 [GitHub Releases](https://github.com/SymmFz/bili2nlm/releases) 下载 `*-chrome.zip` 解压，在 `chrome://extensions` 开启开发者模式后点击「加载已解压的扩展程序」导入（或运行 `npm run build:chrome` 加载 `dist/chrome`）。如需识别浏览器直接打开的 `file://` 本地文件标签页，请在扩展详情页开启「允许访问文件网址」。
 
 ## 功能
 
@@ -20,11 +21,11 @@
 
 ## 隐私
 
-只在点击扩展或右键菜单时读取当前页面；完全在本地浏览器运行，不经过第三方服务器，不收集任何个人数据。
+只在点击扩展或右键菜单时读取当前页面；完全在本地浏览器运行，不经过第三方服务器，不收集任何个人数据。完整说明见 [隐私政策](PRIVACY.md)。
 
 ## 高级配置
 
-默认直接复用 Firefox 当前的 Google 登录态，安装后登录即可使用。
+默认直接复用浏览器当前的 Google 登录态，安装后登录即可使用。
 
 <details>
 <summary>使用 Google 官方 Gemini Notebook API（可选）</summary>
