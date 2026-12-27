@@ -569,7 +569,7 @@ async function detectActiveTab() {
   clipState.pageKind = localFile ? 'local_file' : classified.kind;
   pageTitleEl.textContent = localFile ? localFile.filename : clipState.pageTitle;
   pageUrlEl.textContent = localFile
-    ? '受 Firefox 安全限制，请在新标签页选择或拖入上传'
+    ? '受浏览器安全限制，请在新标签页选择或拖入上传'
     : clipState.pageUrl || '仅支持 http/https 网页';
   combobox.setDefaultNewTitle(localFile ? localFile.stem : clipState.pageTitle);
 

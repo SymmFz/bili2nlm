@@ -169,7 +169,7 @@ export async function fetchSessionTokens(
   );
 
   if (isGoogleLoginUrl(resp.url)) {
-    throw new NotebookLMError('AUTH_REQUIRED', `Google 账号槽位 #${idx} 未登录，请先在 Firefox 中登录 NotebookLM`);
+    throw new NotebookLMError('AUTH_REQUIRED', `Google 账号槽位 #${idx} 未登录，请先在浏览器中登录 NotebookLM`);
   }
 
   const html = await resp.text();
